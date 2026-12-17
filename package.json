@@ -1,7 +1,11 @@
 {
-  "name": "dsh-forge",
+  "name": "dsh-spinner",
   "version": "0.1.0",
-  "description": "dsh-forge P0：编排 IR 契约层 + 静态校验 CLI + 单规则治理器（explain / 危险动作规则）",
+  "description": "dsh-spinner P0：编排 IR 契约层 + 静态校验 CLI + 单规则治理器（explain / 危险动作规则）",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/382quaii/dsh-spinner.git"
+  },
   "type": "module",
   "license": "UNLICENSED",
   "private": true,

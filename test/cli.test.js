@@ -189,7 +189,7 @@ test("CLI: --help / -h → 退出码 0，打印用法", () => {
 });
 
 test("CLI: 非法 JSON 文件 → 退出码 1，FORGE_E_STRUCTURE（JSON 模式亦可解析）", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "dsh-forge-cli-"));
+  const dir = mkdtempSync(path.join(os.tmpdir(), "dsh-spinner-cli-"));
   try {
     const bad = path.join(dir, "broken.json");
     writeFileSync(bad, "{ not valid json", "utf8");
@@ -209,7 +209,7 @@ test("CLI: 非法 JSON 文件 → 退出码 1，FORGE_E_STRUCTURE（JSON 模式�
 });
 
 test("CLI: 带 UTF-8 BOM 的合法 IR 文件 → 正常解析并通过", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "dsh-forge-cli-bom-"));
+  const dir = mkdtempSync(path.join(os.tmpdir(), "dsh-spinner-cli-bom-"));
   try {
     const bomFile = path.join(dir, "bom.json");
     const text = readFileSync(fixturePath("valid-minimal"), "utf8");

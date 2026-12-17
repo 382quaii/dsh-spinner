@@ -1,13 +1,14 @@
-# dsh-forge · P0（core-contracts + forge-governor 单规则版 + validate CLI）
+# dsh-spinner · P0（core-contracts + forge-governor 单规则版 + validate CLI）
 
 > 编排编译器与能力治理平面的第一阶段：**IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**。
 > 纯 JavaScript（Node ≥ 20，ESM），**零运行时依赖**；不联网、不调用模型、不执行子进程、不执行 IR。
 > 单源规范：`../dsh-forge-architecture.md`（主规范）；入口清单：`../dsh-forge-P0-handoff.md`。二者冲突时以主规范为准。
+> **名称**：项目与 npm 包名是 `dsh-spinner`（2026-12-17 由 `dsh-forge` 改名；GitHub 仓库 `382quaii/dsh-spinner`）。主规范的文件名、架构层固有的 `forge-*` 包目录、`FORGE_E_*` 错误码与 CLI 命令 `forge-validate` 沿用原名，不在改名范围。
 
-本阶段 deliverables 位于 `dsh-forge/`：
+本阶段 deliverables 位于仓库根目录：
 
 ```
-dsh-forge/
+dsh-spinner/
 ├─ package.json
 ├─ packages/
 │  ├─ core-contracts/
@@ -36,7 +37,7 @@ dsh-forge/
 只需要 Node.js ≥ 20，没有任何依赖需要安装。
 
 ```powershell
-# 在 dsh-forge/ 目录下
+# 在 dsh-spinner/ 目录下
 node --version          # 需要 v20 或更高
 
 # 运行全部测试（Node 内置测试运行器）
@@ -87,7 +88,7 @@ node packages/forge-cli/bin/forge-validate.js fixtures/valid-minimal.json fixtur
 
 ```js
 import { validateIR } from "./packages/core-contracts/validate.js";
-// 或从包根导入（package.json exports "."）：import { validateIR } from "dsh-forge";
+// 或从包根导入（package.json exports "."）：import { validateIR } from "dsh-spinner";
 
 const result = validateIR(ir);            // { ok, errors, warnings }
 const strict = validateIR(ir, { strict: true }); // 附带模板门禁警告
@@ -104,7 +105,7 @@ if (!result.ok) {
 
 ```js
 import { arbitrate, explain } from "./packages/forge-governor/arbitrate.js";
-// 或 import { arbitrate } from "dsh-forge/governor"; import { explain } from "dsh-forge/governor/explain";
+// 或 import { arbitrate } from "dsh-spinner/governor"; import { explain } from "dsh-spinner/governor/explain";
 
 const verdict = arbitrate({ tool: "shell", command: "rm -rf /tmp/build" });
 // {

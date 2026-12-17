@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://dsh-forge.local/schemas/ir-1.schema.json",
-  "title": "dsh-forge IR v1（P0 契约层）",
+  "$id": "https://dsh-spinner.local/schemas/ir-1.schema.json",
+  "title": "dsh-spinner IR v1（P0 契约层）",
   "description": "编排 IR 的结构契约：有向图（节点 + 带类型边 + 循环控制器/join）。字段的语义规则（十条不变式）由 validateIR 检查，本 schema 只负责结构。",
   "type": "object",
   "required": ["formatVersion", "manifest", "contract", "graph", "nodes", "edges"],

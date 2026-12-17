@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// forge-validate —— dsh-forge P0 校验 CLI。
+// forge-validate —— dsh-spinner P0 校验 CLI。
 // 用法：node packages/forge-cli/bin/forge-validate.js <file> [--json] [--strict]
 // 退出码：0 通过；1 校验未通过（IR 不合法 / 文件不是合法 JSON）；2 用法或环境错误（参数错误、文件读不到、内部异常）。
 //

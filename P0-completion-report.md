@@ -1,10 +1,11 @@
-# dsh-forge · P0 Completion Report
+# dsh-spinner · P0 Completion Report
 
-> "I have read `dsh-forge-architecture.md` §0/§2/§3/§11.1/§12/§13.1 and am starting P0: core-contracts + validate CLI + single-rule governor. **Not doing** runtime / dialects / templates / UI / evaluation / org layer. Output goes to `dsh-forge/`."
+> "I have read `dsh-forge-architecture.md` §0/§2/§3/§11.1/§12/§13.1 and am starting P0: core-contracts + validate CLI + single-rule governor. **Not doing** runtime / dialects / templates / UI / evaluation / org layer. Output goes to `dsh-spinner/`."
 > （受上下文折叠影响，主规范中段由摘要视图读取；上文为开工声明。）
 
 - **日期**：2026-12-17
-- **仓库**：`D:\86135\Documents\dsh\workspace\dsh-forge\`（独立 git 仓库，只碰这个目录；未改动 `dsh-forge-architecture.md` 与任何其它项目）
+- **仓库**：`D:\86135\Documents\dsh\workspace\dsh-spinner\`（独立 git 仓库，只碰这个目录；未改动 `dsh-forge-architecture.md` 与任何其它项目）
+- **名称**：项目现名 `dsh-spinner`（2026-12-17 由 `dsh-forge` 改名；GitHub 仓库 `382quaii/dsh-spinner`）。主规范文件名、`forge-*` 包目录、`FORGE_E_*` 错误码与 CLI 命令 `forge-validate` 沿用架构原名
 - **版本**：`0.1.0`（P0）
 - **运行环境**：Node.js v26.13.0（代码按 `engines.node >= 20` 编写）；零运行时依赖；无网络、无模型调用、产品代码无子进程执行
 
@@ -63,7 +64,7 @@
 **命令**（在本机受限沙箱内，`node --test` 需要为每个测试文件 spawn 子进程并从管道读回结果，沙箱报 `spawn EPERM`，故用等价的单进程模式；正常终端直接 `node --test` 或 `npm test` 即可）：
 
 ```powershell
-# 在 dsh-forge/ 下
+# 在 dsh-spinner/ 下
 node --test --test-isolation=none
 ```
 
@@ -151,6 +152,6 @@ node --test --test-isolation=none
 
 ## 5. git 记录
 
-- 在 `dsh-forge/` 内 `git init`（未 `git init` 到 workspace 根，不触碰其它项目）。
+- 在 `dsh-spinner/` 内 `git init`（未 `git init` 到 workspace 根，不触碰其它项目）。
 - 首次提交包含全部源码、schema、规则、fixtures、测试、README 与本报告。
-- 查看：`git -C dsh-forge log --stat -1`。
+- 查看：`git -C dsh-spinner log --stat -1`。
