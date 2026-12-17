@@ -1,0 +1,64 @@
+{
+  "formatVersion": 1,
+  "manifest": {
+    "id": "tpl.missing-bindings",
+    "name": "缺少执行器绑定（反例）",
+    "version": "0.1.0",
+    "layer": "coarse",
+    "description": "使用非内置执行器 custom_summarizer，却没有在 bindings[] 里声明输入端口绑定"
+  },
+  "contract": {
+    "inputs": [
+      { "name": "topic", "label": "主题", "type": "string", "required": true, "schema": { "type": "string", "minLength": 1 } }
+    ],
+    "outputs": [
+      { "name": "reply", "label": "摘要内容", "type": "string", "required": true, "schema": { "type": "string", "minLength": 1 } }
+    ],
+    "acceptance": ["输出节点收到非空文本"],
+    "weaknesses": ["依赖外部执行器，P0 不执行"],
+    "forbid": ["不得在缺少绑定时运行"],
+    "budget": { "tokens": 2000, "wallMs": 60000, "cost": 0 }
+  },
+  "graph": { "mode": "dataflow", "loopControllers": [], "joins": [], "state": [] },
+  "nodes": [
+    {
+      "id": "user_input",
+      "label": "用户输入",
+      "kind": "atom",
+      "impl": "user_input",
+      "schema": {
+        "input": { "type": "object", "properties": {}, "required": [] },
+        "output": { "type": "object", "properties": { "topic": { "type": "string" } }, "required": ["topic"] }
+      }
+    },
+    {
+      "id": "draft",
+      "label": "生成摘要",
+      "kind": "atom",
+      "impl": "custom_summarizer",
+      "schema": {
+        "input": { "type": "object", "properties": { "topic": { "type": "string" } }, "required": ["topic"] },
+        "output": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] }
+      }
+    },
+    {
+      "id": "answer",
+      "label": "输出结果",
+      "kind": "atom",
+      "impl": "output",
+      "isOutput": true,
+      "schema": {
+        "input": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] },
+        "output": { "type": "object", "properties": {}, "required": [] }
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e-input-draft", "from": { "node": "user_input", "port": "topic" }, "to": { "node": "draft", "port": "topic" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-draft-answer", "from": { "node": "draft", "port": "text" }, "to": { "node": "answer", "port": "text" }, "kind": "data", "data": { "type": "string" } }
+  ],
+  "loops": [],
+  "joins": [],
+  "bindings": [],
+  "meta": { "author": "dsh-forge", "source": "human" }
+}

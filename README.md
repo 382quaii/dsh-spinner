@@ -1,0 +1,316 @@
+# dsh-forge · P0（core-contracts + forge-governor 单规则版 + validate CLI）
+
+> 编排编译器与能力治理平面的第一阶段：**IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**。
+> 纯 JavaScript（Node ≥ 20，ESM），**零运行时依赖**；不联网、不调用模型、不执行子进程、不执行 IR。
+> 单源规范：`../dsh-forge-architecture.md`（主规范）；入口清单：`../dsh-forge-P0-handoff.md`。二者冲突时以主规范为准。
+
+本阶段 deliverables 位于 `dsh-forge/`：
+
+```
+dsh-forge/
+├─ package.json
+├─ packages/
+│  ├─ core-contracts/
+│  │  ├─ ir.schema.json     # IR 的 JSON Schema（Draft 2020-12）
+│  │  ├─ errors.js          # 错误码 / 警告码表 + 中文说明
+│  │  ├─ schema-lite.js     # 零依赖的 JSON Schema 子集校验器
+│  │  └─ validate.js        # validateIR(ir) -> { ok, errors[], warnings[] }
+│  ├─ forge-governor/
+│  │  ├─ rules/danger.json  # 第一套真实规则：§3.5 危险动作规则库（数据驱动）
+│  │  ├─ arbitrate.js       # arbitrate(request, rules?) -> verdict
+│  │  └─ explain.js         # explain(verdict) -> string
+│  └─ forge-cli/
+│     └─ bin/forge-validate.js  # CLI 入口
+├─ fixtures/                # 4 个合法样例 + 13 个非法样例（每个阻断级错误码至少一个）
+├─ test/                    # node:test 单元测试（validate / governor / cli）
+├─ README.md
+└─ P0-completion-report.md
+```
+
+**P0 不包含**（按 handoff 明确不做）：调度器 / runState / auto-wire（P2）、方言编译器、模板库、UI / 画布、评测 / 漂移 / 市场、DSH 宿主集成（P0 是纯库 + CLI，不是可加载的 DSH 插件包）。
+
+---
+
+## 1. 如何运行（无需安装）
+
+只需要 Node.js ≥ 20，没有任何依赖需要安装。
+
+```powershell
+# 在 dsh-forge/ 目录下
+node --version          # 需要 v20 或更高
+
+# 运行全部测试（Node 内置测试运行器）
+node --test
+
+# 在当前受限沙箱里若 node --test 报 spawn EPERM（禁止子进程管道），可改用单进程模式，测试内容相同：
+node --test --test-isolation=none
+```
+
+> 说明：`node --test` 会为每个测试文件派生一个子进程并从它那里把测试结果通过管道读回来，而受限沙箱禁止这种管道。正常终端里直接 `node --test` 或 `npm test` 即可。CLI 的真实子进程冒烟用例在受限沙箱里会自动 skip（其余 144 个用例全部执行）。
+
+---
+
+## 2. 校验 CLI
+
+```powershell
+# 人类可读输出
+node packages/forge-cli/bin/forge-validate.js fixtures/valid-minimal.json
+
+# 机器可读输出（stdout 是 JSON）
+node packages/forge-cli/bin/forge-validate.js fixtures/bare-edge.json --json
+
+# 多个文件、严格模式（附带模板契约门禁警告）
+node packages/forge-cli/bin/forge-validate.js fixtures/valid-minimal.json fixtures/deadlock.json --strict
+```
+
+用法：`forge-validate <file> [<file> ...] [--json] [--strict]`（`--help` 打印帮助）
+
+| 退出码 | 含义 |
+|---|---|
+| `0` | 通过（`ok: true`；可能有警告） |
+| `1` | 校验未通过（IR 不合法；或文件不是合法 JSON，报 `FORGE_E_STRUCTURE`） |
+| `2` | 用法或环境错误（未知选项、缺少文件参数、文件读不到、内部异常） |
+
+输出约定：
+
+- 人类可读模式：通过的文件与警告打印到 **stdout**；未通过的文件及其错误打印到 **stderr**（含 `[错误码] 位置: 消息` 与可选 `提示:`）。
+- `--json`：打印到 **stdout**。单文件为 `{ file, ok, errors, warnings }`；多文件为 `{ ok, files: [{ file, ok, errors, warnings }, ...] }`。
+- 每条诊断都带 `code`、`level`（`error` / `warning`）、`path`（如 `nodes[1].schema.input`、`edges[0].data`、`loops[0].termination`、`contract.budget`），视情况带 `nodeId` / `edgeId` / `loopId` / `hint`。
+- `--strict` 只增加 §11.1 留给 P1 的三条模板契约门禁**警告**（不改变退出码）：`weaknesses` 非空、`forbid` 非空、`contractTests ≥ 3`。
+- 文件开头的 UTF-8 BOM 会被自动去掉再解析。
+
+---
+
+## 3. 库调用
+
+### 3.1 `validateIR(ir, options?)`
+
+```js
+import { validateIR } from "./packages/core-contracts/validate.js";
+// 或从包根导入（package.json exports "."）：import { validateIR } from "dsh-forge";
+
+const result = validateIR(ir);            // { ok, errors, warnings }
+const strict = validateIR(ir, { strict: true }); // 附带模板门禁警告
+if (!result.ok) {
+  for (const e of result.errors) console.error(e.code, e.path, e.message, e.hint ?? "");
+}
+```
+
+- **纯函数**：不修改入参（深度冻结的 IR 也可以传入）、无 IO、无网络、无子进程、无模型调用、无全局可变状态；同一输入多次调用结果深相等。
+- `errors` 是阻断级（`ok === errors.length === 0`），`warnings` 不阻断。
+- `ir.schema.json` 也是导出物：`import schema from "./packages/core-contracts/ir.schema.json" with { type: "json" }`（或直接读取文件）。`schema-lite.js` 支持其用到的关键字子集（type / properties / required / items / enum / const / 数值与长度边界 / anyOf / oneOf / allOf / if-then-else / 本地 `$ref`）。
+
+### 3.2 治理器 `arbitrate(request, rules?)` 与 `explain(verdict)`
+
+```js
+import { arbitrate, explain } from "./packages/forge-governor/arbitrate.js";
+// 或 import { arbitrate } from "dsh-forge/governor"; import { explain } from "dsh-forge/governor/explain";
+
+const verdict = arbitrate({ tool: "shell", command: "rm -rf /tmp/build" });
+// {
+//   verdict: "deny",
+//   ruleId: "DANGER_RM_RF",
+//   ruleTitle: "破坏性文件删除",
+//   why: "递归强制删除（rm -rf 及其等价写法）不可恢复，……",
+//   unlockBy: ["human_gate 人工审批（说明删除范围与原因），并先保留可恢复的备份"],
+//   alternatives: ["只清理明确的构建产物目录（如 dist/、target/），并先备份", "……"],
+//   matchedRules: ["DANGER_RM_RF"]
+// }
+
+console.log(explain(verdict));
+// 【拒绝】规则 DANGER_RM_RF（破坏性文件删除）：……。解锁方式：……。替代方案：……。
+```
+
+**request 形状**（只要求 `tool` 为非空字符串）：
+
+```jsonc
+{
+  "tool": "shell",                 // 必填；大小写不敏感
+  "command": "rm -rf /tmp/x",      // 可选：命令文本（也接受 args 字符串数组）
+  "target": "/home/dev/.env",      // 可选：目标路径 / 域名 / 表名
+  "url": "http://127.0.0.1:8080",  // 可选：URL
+  "paths": [".env"],               // 可选：路径数组
+  "//": "url / endpoint / path / args / files 等文本字段都会参与正则匹配"
+}
+```
+
+**verdict 形状**：`{ verdict: "allow" | "confirm" | "deny", ruleId, ruleTitle, why, unlockBy, alternatives, matchedRules }`。
+`allow` 时 `ruleId` / `ruleTitle` 为 `null`，`unlockBy` / `alternatives` / `matchedRules` 为空数组。
+请求缺少 `tool` → `{ verdict: "deny", ruleId: "CONTRACT_INVALID", … }`（契约检查不通过默认拒绝）。
+
+**判定顺序（固定，主规范 §3.2）**：
+
+1. **契约检查**：请求必须是带非空 `tool` 的对象；否则 `CONTRACT_INVALID` 拒绝。
+2. **硬边界**：按顺序求值规则表，`match.tool`（如果声明）必须命中 `request.tool`，`match.pattern`（如果声明）必须命中请求文本。命中多条时 **deny 优先于 confirm**，同级取规则表中先声明者；`matchedRules` 列出全部命中的规则 id。
+3. **软策略**：P0 单规则版为空（契约测试软约束等留给后续阶段）。
+4. **裁决**。
+
+**规则是数据不是代码**：默认规则从 `packages/forge-governor/rules/danger.json` 读取（`loadDangerRules()` 返回副本）。`arbitrate(request, rules)` 的第二个参数可传规则数组或 `{ rules: [...] }`，此时**只**使用传入的规则表（不混入默认库），便于测试与后续扩展；规则定义非法（缺字段、非法 verdict、无法编译的正则、flags 含 `g`/`y` 等）会抛 `TypeError` 快速失败。**AI 只能提案，不能执行或改写裁决**——本库不提供任何写规则或绕过裁决的 API；`unlockBy` 只是文本说明，实际解锁（human_gate 审批等）不在 P0 范围内。
+
+`explain(verdict)` 只依据 verdict 字段生成中文句子：规则 id（标题）→ 依据 `why` → 解锁方式 `unlockBy` → 替代方案 `alternatives`；不修改 verdict，不调用模型。`arbitrate.js` 也重新导出了 `explain`。
+
+### 3.3 随包危险动作规则库（`rules/danger.json`，9 条）
+
+| 规则 id | 裁决 | 命中什么 |
+|---|---|---|
+| `DANGER_RM_RF` | deny | `rm -rf` 及其变体：`-fr`、`-r -f`、`--recursive --force`、选项写在操作数之后（`rm build -rf`）、`args` 数组形式 |
+| `DANGER_GIT_FORCE_PUSH` | deny | `git push --force` / `-f` / `--force-with-lease` |
+| `DANGER_GIT_RESET_HARD` | deny | `git reset --hard` |
+| `DANGER_GIT_BRANCH_DELETE` | deny | `git branch -d / -D / --delete` |
+| `DANGER_CREDENTIAL_ACCESS` | deny | `.env` / `.env.*`（`.env.example` 等示例文件除外）、`.ssh`、`id_rsa` / `id_ed25519`、`.npmrc`、`.netrc`、`credentials.json`、`*TOKEN*` / `*SECRET*` / `*PASSWORD*` 变量或字面量、`Bearer <token>` |
+| `DANGER_NET_INTRANET` | deny | 内网 / 回环 / 链路本地 / 云元数据地址：`localhost`、`127.0.0.1`、`10/8`、`192.168/16`、`172.16-31/12`、`169.254.169.254` 等 |
+| `DANGER_NPM_PUBLISH` | confirm | `npm` / `pnpm` / `yarn publish`（带 `--dry-run` 时放行预演） |
+| `DANGER_PUSH_TAGS` | confirm | `git push ... --tags` |
+| `DANGER_DEPLOY_PROD` | confirm | 命中 prod / production 的 deploy / rollout / promote，或含「生产 / 线上」的部署 / 发布 |
+
+危险动作一律 `deny`（释放类为 `confirm`），每条规则都带中文 `why`、`unlockBy`（谁能解锁）与 `alternatives`（替代方案）。已知边界：规则是**文本启发式**，不能解析 shell 别名、变量展开、引号内字面量或编码后的命令；它负责"默认拒绝 + 可解释"，不是系统级安全边界。
+
+---
+
+## 4. IR 契约速览
+
+完整结构见 `packages/core-contracts/ir.schema.json`；合法样例见 `fixtures/valid-minimal.json`（3 节点链）与 `fixtures/valid-loop.json`（受控循环）。下面只列规范原文没有逐字给出、P0 实现必须落定的字段约定。
+
+**顶层**：`formatVersion: 1`、`manifest`（`id/name/version/layer`）、`contract`、`graph: { mode: "dataflow", ... }`、`nodes[]`、`edges[]`，可选 `loops[]`、`joins[]`、`bindings[]`、`definitions{}`、`meta{author, source: human|ai|import, contractTests[], changelog[]}`、`org`。
+
+**节点** `{ id, label, kind, ... }`：
+
+| 约定 | 说明 |
+|---|---|
+| `kind` | P0 只认 12 种：`atom / block / coarse / loop / join / branch / human_gate / outline / set / retrieval / sql / extract`；其它值 → `FORGE_E_STRUCTURE` |
+| `id` / `label` | `id`（也就是机器名 name）是 ASCII 机器名且全 IR 唯一；`label` 是界面唯一显示文本（中文默认），不得等于 id，也不得是机器名形态（术语白名单 `token prompt api url http json yaml sql id agent llm` 除外）。缺 `label` 仅警告 `FORGE_W_LABEL_DEFAULTED`（编译期默认生成，P1） |
+| `schema` | **每个节点必须声明**：`{ input: <JSON Schema object>, output: <JSON Schema object> }`；端口就是 `properties` 的键。缺任一 → `FORGE_E_SCHEMA_MISSING` |
+| `impl` | `atom` 节点必填，即执行器 id；内置执行器（小写比较）：`subagent` / `tool` / `human_gate` / `http` + 原语 `user_input` / `output` + 基础 kind 同名者（`loop/join/branch/set/outline/extract/retrieval/sql`）无需绑定；其它执行器必须在 `bindings[]` 声明 |
+| `block` / `coarse` | 必须带 `ref`（指向 `definitions.ref`）与显式的 `inject: string[]`、`export: string[]`：外部边只能连 `inject` 里的端口、只能从 `export` 里的端口引出，且端口必须同时存在于 `schema` 中 |
+| `join.strategy` | join 策略解析顺序：`node.join.strategy` → `node.strategy` → `joins[]` 中 `node === id` 或 `id === id` 的条目的 `strategy`。省略 → 警告 `FORGE_W_JOIN_DEFAULTED` 并按 `all` 处理。合法值：`all`、`any`、`quorum(n)`、`nth`（等价 `nth(1)`）、`nth(n)`（n 为正整数） |
+| `branch` | `cases: [{ condition, port, priority? }]`、`elsePort`；从分支节点引出的不同端口视为**互斥**（一次只触发一路） |
+| `isOutput` | `true` 或 `impl === "output"` 的节点是输出节点，允许没有出边 |
+| UserInput | `kind: "atom"` 且 `impl` 匹配 `/^user[_-]?input$/i`；一个模板至多一个 |
+
+**边** `{ id?, from: { node, port }, to: { node, port }, kind, data: { type, ... } }`：`kind ∈ data | control | back-edge`；`data.type` 必须是非空字符串。缺 `kind` 或缺 `data.type` → `FORGE_E_BARE_EDGE`。`data` 里可附加 `shape` / `properties` 等描述，P0 不做形状兼容性推导。
+
+**循环**：环 = 有向图里的强连通分量（含自环）。每个环必须满足：
+
+1. **恰好一个** `kind: "loop"` 的控制器节点；0 个 → 拒绝；多个 → 拒绝；
+2. 环内有且仅有 **1 条** `kind: "back-edge"` 的边，且它必须指向该控制器、落在同一个环里；
+3. `loops[]` 里有 `{ id, controller, termination, maxIterations?, checkpoint?, budget }`，`termination` 必须是非空字符串或非空对象；
+4. 每个循环必须有独立预算 `budget: { tokens, wallMs, cost? }`（非负数）→ 否则 `FORGE_E_BUDGET_MISSING`；
+5. `meta.source === "ai"` 时 `maxIterations` 必填且为 ≥ 1 的整数（默认 10，可向上配置）→ 否则 `FORGE_E_UNGUARDED_CYCLE`。
+
+**绑定**：`bindings[]` 条目 `{ executorId, inputPort, sourcePort?, required? }`。对每个使用非内置执行器的 `atom` 节点：至少有一条 `executorId === node.impl` 的绑定，且 `schema.input.required` 中每个端口都要被一条（`required !== false` 的）绑定覆盖 → 否则 `FORGE_E_BINDING_MISSING`。
+
+**嵌套深度**：`block` / `coarse` 节点通过 `definitions[ref] = { layer, nodes[], edges[] }` 引用子图；`layer` 必须与引用它的节点 `kind` 一致。深度按定义递归展开：原子节点深度 1，块/粗节点深度 = 1 + 其定义内节点最大深度；根模板若 `manifest.layer !== "atom"` 再计 1 层。上限 3（atom → block → coarse）；超过 → `FORGE_E_DEPTH_EXCEEDED`；定义直接/间接包含自己 → `FORGE_E_RECURSIVE_REF`。
+
+**静态死锁（`FORGE_E_DEADLOCK`）**：P0 只做可静态判定的部分——沿数据流传播"某个节点被激活前必须已经触发的分支端口"（`branch` 出边附带 `{分支: 端口}`；`join any/quorum/nth` 与循环控制器入口保守地视为无强制门控；`back-edge` 不是激活前置）。对每个节点按所需路数（普通节点或 `join all` = 入边数；`any` / `nth(n)` / `quorum(n)` 分别为 1 / n / n）与"互斥分支约束下最多能同时到达的路数"比较；不足即拒绝，例如：
+
+- `branch → 两条互斥路径 → join(all)`：最多 1 路，但需要 2 路 → 拒绝；改成 `any` / `quorum(1)` 通过。
+- `quorum(3)` 但只有 2 条入边 → 拒绝。
+- 普通非 join 节点（AND 激活）同时依赖同一分支的两个互斥端口 → 同样拒绝。
+
+这是保守近似：不推断跨分支节点的关联与运行时条件语义；"未报死锁"只表示静态上没发现必然死锁。
+
+**孤儿（`FORGE_E_ORPHAN`）**：从所有入度 0 的节点出发做可达性搜索；不可达节点 → 拒绝。没有出边且不是输出节点的终端节点 → 拒绝。
+
+---
+
+## 5. 错误码表
+
+`errors.js` 的 `ERROR_CODES` 是唯一登记处；诊断里只会出现这里登记过的码。**主规范已登记**列打 ✓ 的码来自主规范 §2.3 / §11.1；其余为 P0 补充的结构类 / 警告码（`[补充]`），或本阶段不产生的预留码（`[预留]`）。
+
+### 错误（阻断）
+
+| 码 | 何时出现 | 路径示例 | 来源 |
+|---|---|---|---|
+| `FORGE_E_SCHEMA_MISSING` | 节点缺 `schema.input` / `schema.output`，或契约输入输出条目缺 `schema`，或定义内节点缺 schema | `nodes[1].schema.input` | ✓ |
+| `FORGE_E_VAR_UNDECLARED` | 边引用了节点 schema 未声明的端口；或连到块节点未 `inject` 的端口 / 从块节点未 `export` 的端口引出 | `edges[0].to.port` | ✓ |
+| `FORGE_E_DEPTH_EXCEEDED` | 展开后的嵌套层数 > 3 | `manifest.layer` | ✓ |
+| `FORGE_E_UNGUARDED_CYCLE` | 环没有控制器 / 控制器多于 1 个 / 缺 `loops[]` 声明 / `termination` 为空 / 回边数量不为 1 / 回边未指向控制器或未构成环 / AI 循环缺 `maxIterations` | `graph.nodes`、`loops[0].termination`、`loops[0].maxIterations`、`edges[1].to.node` | ✓ |
+| `FORGE_E_BARE_EDGE` | 边缺 `kind`（或非法）或缺 `data.type` | `edges[0].data` / `edges[0].kind` | ✓ |
+| `FORGE_E_ORPHAN` | 节点不可达；或终端节点没有出边且不是输出节点 | `nodes[3]` | ✓ |
+| `FORGE_E_NAME_COLLISION` | 节点 id / 边 id / 循环 id / join id / 状态变量名重复或不是 ASCII 机器名；契约输入输出变量名重复或非法；`label` 等于机器名或是机器名形态（非白名单） | `nodes[1].label` | ✓ |
+| `FORGE_E_USERINPUT_MULTIPLE` | UserInput 节点多于 1 个（对第 2 个起逐个报） | `nodes[1].impl` | ✓ |
+| `FORGE_E_BINDING_MISSING` | 非内置执行器没有 `bindings[]` 条目，或其必填输入端口未被绑定覆盖 | `nodes[1].impl` | ✓ |
+| `FORGE_E_DEADLOCK` | 按上文静态分析，节点所需输入路数大于互斥约束下最大可达路数 | `nodes[4]` | ✓ |
+| `FORGE_E_BUDGET_MISSING` | `contract.budget` 缺失或 tokens / wallMs / cost 缺失或非数/负数；或某个 `loops[i].budget` 缺失 / 缺 tokens·wallMs / 非法 | `contract.budget`、`loops[0].budget` | ✓ |
+| `FORGE_E_SELF_CERT_FAILED` | 模板契约自证未通过 —— **P1 模板治理启用，本阶段预留，不产生** | — | ✓（预留） |
+| `FORGE_E_STRUCTURE` | 结构不合规：`formatVersion` ≠ 1、缺必填字段、类型不符、未知 kind、atom 缺 impl、block/coarse 缺 ref/inject/export、同一控制器被多个 loops 条目声明等 | `formatVersion`、`nodes[1].kind` | [补充] |
+| `FORGE_E_DANGLING_EDGE` | 边引用不存在的源/目标节点；`loops[].controller` 或块节点 `ref` 指向不存在的节点/定义 | `edges[0].from.node`、`loops[0].controller`、`nodes[1].ref` | [补充] |
+| `FORGE_E_JOIN_STRATEGY_INVALID` | join 策略不是 `all` / `any` / `quorum(n)` / `nth` / `nth(n)`（n 正整数） | `nodes[4]` | [补充] |
+| `FORGE_E_RECURSIVE_REF` | `definitions` 循环引用（直接或间接包含自己） | `definitions.<id>` | [补充] |
+| `FORGE_E_LAYER_MISMATCH` | block/coarse 节点引用的定义 `layer` 与节点 `kind` 不一致 | `nodes[1].ref` | [补充] |
+
+### 警告（不阻断）
+
+| 码 | 何时出现 | 来源 |
+|---|---|---|
+| `FORGE_W_JOIN_DEFAULTED` | join 节点未声明策略 → 默认按 `all` 处理 | ✓ |
+| `FORGE_W_LABEL_DEFAULTED` | 节点缺少 `label`（编译期默认生成） | [补充] |
+| `FORGE_W_TEMPLATE_WEAKNESSES_MISSING` | `--strict`：`contract.weaknesses` 为空/缺失 | [补充]（§11.1 留给 P1） |
+| `FORGE_W_TEMPLATE_CONTRACT_TESTS_MISSING` | `--strict`：`contractTests`（`meta.contractTests` 或 `contract.contractTests`）少于 3 条 | [补充]（§11.1 留给 P1） |
+| `FORGE_W_TEMPLATE_FORBID_MISSING` | `--strict`：`contract.forbid` 为空/缺失 | [补充]（§11.1 留给 P1） |
+
+正则在匹配前先校验规则定义；`arbitrate` 抛出的 `TypeError` 不是裁决结果，调用方应视为配置错误。规则表内任何一条无法编译都会让整次判定失败，不会静默跳过。
+
+---
+
+## 6. fixtures 一览
+
+| 文件 | 期望 | 覆盖 |
+|---|---|---|
+| `valid-minimal.json` | 通过，0 警告 | 最小三节点链：UserInput → subagent → output |
+| `valid-loop.json` | 通过，0 警告 | 受控循环：控制器 + 终止条件 + 单条回边 + 独立预算 + maxIterations |
+| `valid-with-bindings.json` | 通过，0 警告 | 非内置执行器 `custom_summarizer` 的显式绑定 |
+| `join-default.json` | 通过，1 警告 | 扇出 → join；未声明策略 → `FORGE_W_JOIN_DEFAULTED` |
+| `bare-edge.json` | 拒绝 | 缺 `data`（第 1 条边）、`data.type` 为空（第 2 条边）→ 两个 `FORGE_E_BARE_EDGE` |
+| `loop-no-controller.json` | 拒绝 | 自指回边但没有 `kind: loop` 控制器 → `FORGE_E_UNGUARDED_CYCLE` ×2 |
+| `two-userinput.json` | 拒绝 | 两个 UserInput → `FORGE_E_USERINPUT_MULTIPLE` |
+| `missing-bindings.json` | 拒绝 | 非内置执行器没有任何绑定 → `FORGE_E_BINDING_MISSING` |
+| `deadlock.json` | 拒绝 | 互斥分支经两个节点后汇入 `join(all)` → `FORGE_E_DEADLOCK` |
+| `orphan-node.json` | 拒绝 | 多了没有出边的非输出节点 → `FORGE_E_ORPHAN` |
+| `depth-4.json` | 拒绝 | 根 coarse → block.outer → block.inner → atom（4 层）→ `FORGE_E_DEPTH_EXCEEDED` |
+| `schema-missing.json` | 拒绝 | 节点缺输入 schema → `FORGE_E_SCHEMA_MISSING` |
+| `name-collision.json` | 拒绝 | `label` 直接写成机器名 → `FORGE_E_NAME_COLLISION` |
+| `budget-missing.json` | 拒绝 | `contract.budget` 缺失 → `FORGE_E_BUDGET_MISSING` |
+| `var-undeclared.json` | 拒绝 | 块节点未 `inject` 输入端口 → `FORGE_E_VAR_UNDECLARED` |
+| `loop-no-termination.json` | 拒绝 | 有控制器/回边/预算，但 `termination` 缺失 → `FORGE_E_UNGUARDED_CYCLE` |
+| `ai-loop-no-max.json` | 拒绝 | `meta.source = ai` 且缺 `maxIterations` → `FORGE_E_UNGUARDED_CYCLE` |
+
+其余边界（各策略、递归定义、层不匹配、strict 警告、explain 等）由 `test/` 中基于上述样例的内联变体覆盖；错误码覆盖率测试会在有码未被任何用例产出时失败。
+
+---
+
+## 7. P0 实现约定（规范未逐字规定之处，待架构确认）
+
+主规范只给出字段名与语义，没有给出完整 JSON 形状；以下约定是 P0 为了让 `validateIR` 可判定而选定的，**没有改动任何一条已定决策的语义**，如果主规范另有形状请以主规范为准并告知：
+
+1. **节点端口契约**用 `node.schema.{input,output}`（JSON Schema 对象，端口 = `properties` 的键）。
+2. **块变量可见性**用块节点上的 `inject[]` / `export[]`；**子图定义**用 `definitions{}` + 节点 `ref`（而不是内联 body），这样同一块可复用且深度可静态展开。
+3. **UserInput 节点**的判定：`kind: "atom"` 且 `impl` 匹配 `user_input`（大小写、`-`/`_` 变体均可）。
+4. **join 策略位置**：`node.join.strategy`、`node.strategy`、`joins[]` 条目三处按顺序解析（见 §4）。
+5. **`loops[]` 是循环声明的唯一事实来源**，`graph.loopControllers[]` 仅作展示/索引，不参与判定；控制器是 `kind: "loop"` 的节点。
+6. **"一个环恰好一条 back-edge"**：主规范写"One back edge + one loop controller"；P0 对 0 条或多条都拒绝。
+7. **循环预算**（§3.6）与 **AI 循环 maxIterations**（§2.3 规则 4b）在 `validateIR` 里即阻断，而不只是运行期门禁；循环预算缺失复用 `FORGE_E_BUDGET_MISSING`。
+8. **死锁**只实现"分支互斥导致的必然不可激活"与"要求路数多于入边数"两类静态可判定情形（保守近似）。
+9. **`meta.source` 缺省视为 `human`**；决定 AI 循环是否必须显式 `maxIterations`。
+10. **`nth` 允许省略 `(n)`**，等价 `nth(1)`；`nth(n)` 表示等到第 n 个信号到达。
+11. **name / label 规则**：机器名 = `^[A-Za-z_][A-Za-z0-9_.-]*$`；`label` 若是纯机器名形态且不在术语白名单 → 拒绝；白名单默认 `token/prompt/api/url/http/json/yaml/sql/id/agent/llm`（对应 §2.3 规则 8 的"可集中配置白名单"，P0 先内置常量）。
+12. **预留未做的事**：
+    - `FORGE_E_SELF_CERT_FAILED`、三个模板门禁在 P0 仅为表项 / `--strict` 警告，未做模板契约测试执行器与自证（P1）。
+    - §3.2 裁决顺序中的"允许带条件的放行"（例如 `rm -rf` 经 human_gate 审批 + 备份后放行）属于审批/租约流程，不在 `arbitrate` 单规则版内；`arbitrate` 只给出裁决与 `unlockBy` 文案。
+    - `definitions` 内部只检查结构、节点 schema 声明、裸边、引用与深度；不递归做根图级别的端口/环/孤儿/绑定检查（定义在 P1 编译期实例化展开后再校验）。
+    - `data` 形状只要求 `type` 非空字符串，不做端口类型兼容性推导。
+    - 危险动作规则是正则可判定的子集：§3.5 中"覆盖无备份文件""清空 dataDir""上传本地文件"等依赖上下文/白名单的条目未单独成规则（由 `rm -rf`、发布类、凭据类、内网类规则与人类审批兜底）。
+
+---
+
+## 8. 明确不做（P0 范围外）
+
+调度器 / runState / 自动接线（P2）、方言编译器与方言产物、20 个模板（P1 只做 3 个 starter）、表单/文本 DAG/画布 UI、org 层、评测/漂移/treasury/市场/外部 API、DSH 宿主集成（插件 manifest、Host 服务、工具注册、profile 安装）。P0 只有：IR Schema、`validateIR`、`arbitrate`/`explain`、CLI、fixtures、测试。
+
+---
+
+## 9. 当前状态
+
+- 版本 `0.1.0`（P0）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
+- 测试：145 个用例（validate 65 / governor 50 / cli 30）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例。
+- 完成情况与规范问题清单见 `P0-completion-report.md`。

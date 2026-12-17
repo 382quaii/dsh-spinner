@@ -1,0 +1,272 @@
+{
+  "formatVersion": 1,
+  "manifest": {
+    "id": "tpl.depth-4",
+    "name": "四层嵌套（反例）",
+    "version": "0.1.0",
+    "layer": "coarse",
+    "description": "根 coarse → block.outer → block.inner → atom，共 4 层，超过上限 3",
+    "tags": [
+      "demo"
+    ]
+  },
+  "contract": {
+    "inputs": [
+      {
+        "name": "topic",
+        "label": "主题",
+        "type": "string",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    ],
+    "outputs": [
+      {
+        "name": "reply",
+        "label": "回复内容",
+        "type": "string",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    ],
+    "acceptance": [
+      "输出节点收到非空文本"
+    ],
+    "weaknesses": [
+      "不处理多轮对话与追问"
+    ],
+    "forbid": [
+      "禁止四层嵌套"
+    ],
+    "budget": {
+      "tokens": 2000,
+      "wallMs": 60000,
+      "cost": 0
+    }
+  },
+  "graph": {
+    "mode": "dataflow",
+    "loopControllers": [],
+    "joins": [],
+    "state": []
+  },
+  "nodes": [
+    {
+      "id": "user_input",
+      "label": "用户输入",
+      "kind": "atom",
+      "impl": "user_input",
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "topic": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "topic"
+          ]
+        }
+      },
+      "outputMapping": {
+        "topic": "topic"
+      }
+    },
+    {
+      "id": "layer_two",
+      "label": "外层块",
+      "kind": "block",
+      "ref": "block.outer",
+      "inject": [
+        "topic"
+      ],
+      "export": [
+        "text"
+      ],
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "topic": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "topic"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ]
+        }
+      }
+    },
+    {
+      "id": "answer",
+      "label": "输出结果",
+      "kind": "atom",
+      "impl": "output",
+      "isOutput": true,
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-input-layer",
+      "from": {
+        "node": "user_input",
+        "port": "topic"
+      },
+      "to": {
+        "node": "layer_two",
+        "port": "topic"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-layer-answer",
+      "from": {
+        "node": "layer_two",
+        "port": "text"
+      },
+      "to": {
+        "node": "answer",
+        "port": "text"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    }
+  ],
+  "loops": [],
+  "joins": [],
+  "bindings": [],
+  "meta": {
+    "author": "dsh-forge",
+    "source": "human",
+    "contractTests": [],
+    "changelog": []
+  },
+  "definitions": {
+    "block.outer": {
+      "layer": "block",
+      "description": "又包了一层 block",
+      "nodes": [
+        {
+          "id": "inner_block",
+          "label": "内层块",
+          "kind": "block",
+          "ref": "block.inner",
+          "inject": [
+            "topic"
+          ],
+          "export": [
+            "text"
+          ],
+          "schema": {
+            "input": {
+              "type": "object",
+              "properties": {
+                "topic": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "topic"
+              ]
+            },
+            "output": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ]
+            }
+          }
+        }
+      ],
+      "edges": []
+    },
+    "block.inner": {
+      "layer": "block",
+      "description": "最里面是原子节点",
+      "nodes": [
+        {
+          "id": "leaf_draft",
+          "label": "叶子撰写",
+          "kind": "atom",
+          "impl": "subagent",
+          "schema": {
+            "input": {
+              "type": "object",
+              "properties": {
+                "topic": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "topic"
+              ]
+            },
+            "output": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ]
+            }
+          }
+        }
+      ],
+      "edges": []
+    }
+  }
+}

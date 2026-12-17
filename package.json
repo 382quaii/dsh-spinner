@@ -1,0 +1,25 @@
+{
+  "name": "dsh-forge",
+  "version": "0.1.0",
+  "description": "dsh-forge P0：编排 IR 契约层 + 静态校验 CLI + 单规则治理器（explain / 危险动作规则）",
+  "type": "module",
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": "./packages/core-contracts/validate.js",
+    "./errors": "./packages/core-contracts/errors.js",
+    "./schema": "./packages/core-contracts/ir.schema.json",
+    "./governor": "./packages/forge-governor/arbitrate.js",
+    "./governor/explain": "./packages/forge-governor/explain.js"
+  },
+  "bin": {
+    "forge-validate": "./packages/forge-cli/bin/forge-validate.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "validate": "node packages/forge-cli/bin/forge-validate.js"
+  }
+}

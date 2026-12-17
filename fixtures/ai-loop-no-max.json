@@ -1,0 +1,269 @@
+{
+  "formatVersion": 1,
+  "manifest": {
+    "id": "tpl.ai-loop-no-max",
+    "name": "AI 循环缺少 maxIterations（反例）",
+    "version": "0.1.0",
+    "layer": "coarse",
+    "description": "meta.source = ai 的模板里，循环没有显式声明 maxIterations",
+    "tags": [
+      "demo",
+      "loop"
+    ]
+  },
+  "contract": {
+    "inputs": [
+      {
+        "name": "seed",
+        "label": "初始素材",
+        "type": "string",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    ],
+    "outputs": [
+      {
+        "name": "final_text",
+        "label": "终稿",
+        "type": "string",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      }
+    ],
+    "acceptance": [
+      "feedback.approved 为真后进入输出节点"
+    ],
+    "weaknesses": [
+      "未覆盖外部审核超时后的回退路径"
+    ],
+    "forbid": [
+      "不得在终止条件未满足时无限迭代"
+    ],
+    "budget": {
+      "tokens": 80000,
+      "wallMs": 900000,
+      "cost": 0
+    }
+  },
+  "graph": {
+    "mode": "dataflow",
+    "loopControllers": [
+      "loop_main"
+    ],
+    "joins": [],
+    "state": []
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "label": "用户输入",
+      "kind": "atom",
+      "impl": "user_input",
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "seed": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "seed"
+          ]
+        }
+      }
+    },
+    {
+      "id": "loop_main",
+      "label": "修订循环",
+      "kind": "loop",
+      "loopType": "dowhile",
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "seed": {
+              "type": "string"
+            },
+            "feedback": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "seed"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "body",
+            "done"
+          ]
+        }
+      }
+    },
+    {
+      "id": "worker",
+      "label": "修订正文",
+      "kind": "atom",
+      "impl": "subagent",
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "seed": {
+              "type": "string"
+            },
+            "feedback": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "seed"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "result": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "id": "answer",
+      "label": "输出终稿",
+      "kind": "atom",
+      "impl": "output",
+      "isOutput": true,
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-start-loop",
+      "from": {
+        "node": "start",
+        "port": "seed"
+      },
+      "to": {
+        "node": "loop_main",
+        "port": "seed"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-loop-body",
+      "from": {
+        "node": "loop_main",
+        "port": "body"
+      },
+      "to": {
+        "node": "worker",
+        "port": "seed"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-worker-back",
+      "from": {
+        "node": "worker",
+        "port": "result"
+      },
+      "to": {
+        "node": "loop_main",
+        "port": "feedback"
+      },
+      "kind": "back-edge",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-loop-done",
+      "from": {
+        "node": "loop_main",
+        "port": "done"
+      },
+      "to": {
+        "node": "answer",
+        "port": "text"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    }
+  ],
+  "loops": [
+    {
+      "id": "loop.revise",
+      "controller": "loop_main",
+      "termination": {
+        "expression": "feedback.approved === true",
+        "onMissing": "deny"
+      },
+      "checkpoint": {
+        "everyIterations": 1
+      },
+      "budget": {
+        "tokens": 50000,
+        "wallMs": 600000
+      }
+    }
+  ],
+  "joins": [],
+  "bindings": [],
+  "meta": {
+    "author": "ai",
+    "source": "ai",
+    "contractTests": [],
+    "changelog": []
+  }
+}

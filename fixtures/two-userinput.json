@@ -1,0 +1,80 @@
+{
+  "formatVersion": 1,
+  "manifest": {
+    "id": "tpl.two-userinput",
+    "name": "两个用户输入（反例）",
+    "version": "0.1.0",
+    "layer": "coarse",
+    "description": "同一个模板里放了两个 UserInput 节点：违反 UserInput 单例"
+  },
+  "contract": {
+    "inputs": [
+      { "name": "topic_a", "label": "主题甲", "type": "string", "required": true, "schema": { "type": "string" } },
+      { "name": "topic_b", "label": "主题乙", "type": "string", "required": true, "schema": { "type": "string" } }
+    ],
+    "outputs": [
+      { "name": "reply", "label": "回复内容", "type": "string", "required": true, "schema": { "type": "string" } }
+    ],
+    "acceptance": ["两个主题都被消费后输出非空文本"],
+    "weaknesses": ["需要用户填两次"],
+    "forbid": ["不得再增加第三个入口"],
+    "budget": { "tokens": 2000, "wallMs": 60000, "cost": 0 }
+  },
+  "graph": { "mode": "dataflow", "loopControllers": [], "joins": [], "state": [] },
+  "nodes": [
+    {
+      "id": "first_input",
+      "label": "第一次输入",
+      "kind": "atom",
+      "impl": "user_input",
+      "schema": {
+        "input": { "type": "object", "properties": {}, "required": [] },
+        "output": { "type": "object", "properties": { "topic": { "type": "string" } }, "required": ["topic"] }
+      }
+    },
+    {
+      "id": "second_input",
+      "label": "第二次输入",
+      "kind": "atom",
+      "impl": "user_input",
+      "schema": {
+        "input": { "type": "object", "properties": {}, "required": [] },
+        "output": { "type": "object", "properties": { "topic": { "type": "string" } }, "required": ["topic"] }
+      }
+    },
+    {
+      "id": "draft",
+      "label": "撰写回复",
+      "kind": "atom",
+      "impl": "subagent",
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": { "a": { "type": "string" }, "b": { "type": "string" } },
+          "required": ["a", "b"]
+        },
+        "output": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] }
+      }
+    },
+    {
+      "id": "answer",
+      "label": "输出结果",
+      "kind": "atom",
+      "impl": "output",
+      "isOutput": true,
+      "schema": {
+        "input": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] },
+        "output": { "type": "object", "properties": {}, "required": [] }
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e-first", "from": { "node": "first_input", "port": "topic" }, "to": { "node": "draft", "port": "a" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-second", "from": { "node": "second_input", "port": "topic" }, "to": { "node": "draft", "port": "b" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-draft-answer", "from": { "node": "draft", "port": "text" }, "to": { "node": "answer", "port": "text" }, "kind": "data", "data": { "type": "string" } }
+  ],
+  "loops": [],
+  "joins": [],
+  "bindings": [],
+  "meta": { "author": "dsh-forge", "source": "human" }
+}

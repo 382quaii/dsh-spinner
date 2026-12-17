@@ -1,0 +1,90 @@
+{
+  "formatVersion": 1,
+  "manifest": {
+    "id": "tpl.fanout-join",
+    "name": "并行汇合示例",
+    "version": "0.1.0",
+    "layer": "coarse",
+    "description": "一个上游扇出到两个并行节点，再由 join 汇合；join 故意不声明策略，用来验证默认 all + 警告"
+  },
+  "contract": {
+    "inputs": [
+      { "name": "task", "label": "任务说明", "type": "string", "required": true, "schema": { "type": "string", "minLength": 1 } }
+    ],
+    "outputs": [
+      { "name": "merged", "label": "合并结果", "type": "string", "required": true, "schema": { "type": "string" } }
+    ],
+    "acceptance": ["两路并行结果都到达后才进入输出节点"],
+    "weaknesses": ["并行两路之间没有共享上下文"],
+    "forbid": ["不得跳过汇合节点直接输出单路结果"],
+    "budget": { "tokens": 8000, "wallMs": 120000, "cost": 0 }
+  },
+  "graph": { "mode": "dataflow", "loopControllers": [], "joins": [{ "id": "join-main", "node": "merge" }], "state": [] },
+  "nodes": [
+    {
+      "id": "start",
+      "label": "启动协调",
+      "kind": "atom",
+      "impl": "subagent",
+      "schema": {
+        "input": { "type": "object", "properties": {}, "required": [] },
+        "output": { "type": "object", "properties": { "task": { "type": "string" } }, "required": ["task"] }
+      }
+    },
+    {
+      "id": "worker_a",
+      "label": "子任务甲",
+      "kind": "atom",
+      "impl": "subagent",
+      "schema": {
+        "input": { "type": "object", "properties": { "task": { "type": "string" } }, "required": ["task"] },
+        "output": { "type": "object", "properties": { "result": { "type": "string" } }, "required": ["result"] }
+      }
+    },
+    {
+      "id": "worker_b",
+      "label": "子任务乙",
+      "kind": "atom",
+      "impl": "subagent",
+      "schema": {
+        "input": { "type": "object", "properties": { "task": { "type": "string" } }, "required": ["task"] },
+        "output": { "type": "object", "properties": { "result": { "type": "string" } }, "required": ["result"] }
+      }
+    },
+    {
+      "id": "merge",
+      "label": "合并结果",
+      "kind": "join",
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": { "left": { "type": "string" }, "right": { "type": "string" } },
+          "required": ["left", "right"]
+        },
+        "output": { "type": "object", "properties": { "merged": { "type": "string" } }, "required": ["merged"] }
+      }
+    },
+    {
+      "id": "answer",
+      "label": "输出结果",
+      "kind": "atom",
+      "impl": "output",
+      "isOutput": true,
+      "schema": {
+        "input": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] },
+        "output": { "type": "object", "properties": {}, "required": [] }
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e-start-a", "from": { "node": "start", "port": "task" }, "to": { "node": "worker_a", "port": "task" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-start-b", "from": { "node": "start", "port": "task" }, "to": { "node": "worker_b", "port": "task" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-a-merge", "from": { "node": "worker_a", "port": "result" }, "to": { "node": "merge", "port": "left" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-b-merge", "from": { "node": "worker_b", "port": "result" }, "to": { "node": "merge", "port": "right" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-merge-answer", "from": { "node": "merge", "port": "merged" }, "to": { "node": "answer", "port": "text" }, "kind": "data", "data": { "type": "string" } }
+  ],
+  "loops": [],
+  "joins": [],
+  "bindings": [],
+  "meta": { "author": "dsh-forge", "source": "human", "contractTests": [], "changelog": [] }
+}

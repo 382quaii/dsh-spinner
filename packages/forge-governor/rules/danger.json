@@ -1,0 +1,130 @@
+{
+  "ruleSet": "danger",
+  "version": "0.1.0",
+  "spec": "主规范 §3.5 内置危险动作规则库（P0 单规则版：危险动作 deny/confirm 规则即「硬边界」层）",
+  "rules": [
+    {
+      "id": "DANGER_RM_RF",
+      "title": "破坏性文件删除",
+      "category": "destructive-fs",
+      "verdict": "deny",
+      "why": "递归强制删除（rm -rf 及其等价写法）不可恢复，属于默认拒绝的破坏性文件操作",
+      "match": {
+        "tool": ["shell", "bash", "sh", "zsh", "powershell", "pwsh", "cmd", "terminal", "exec"],
+        "pattern": "\\brm\\s+[^\\n]*?(?:-[A-Za-z]*r[A-Za-z]*f[A-Za-z]*|-[A-Za-z]*f[A-Za-z]*r[A-Za-z]*|-[rR]\\s+-f|-f\\s+-[rR]|--recursive\\s+(?:-f|--force)|(?:-f|--force)\\s+--recursive)(?=\\s|$)",
+        "flags": "i"
+      },
+      "unlockBy": ["human_gate 人工审批（说明删除范围与原因），并先保留可恢复的备份"],
+      "alternatives": ["只清理明确的构建产物目录（如 dist/、target/），并先备份", "把文件移入回收站或临时目录，代替硬删除"]
+    },
+    {
+      "id": "DANGER_GIT_FORCE_PUSH",
+      "title": "强制推送",
+      "category": "dangerous-git",
+      "verdict": "deny",
+      "why": "git push --force / -f 会覆盖远端历史，属于默认拒绝的危险 git 操作",
+      "match": {
+        "tool": ["git", "shell", "bash", "sh", "zsh", "powershell", "pwsh", "cmd", "terminal", "exec"],
+        "pattern": "\\bpush\\b[^\\n]*(?:\\s|^)(?:--force(?:-with-lease)?|-f)(?=\\s|$)",
+        "flags": ""
+      },
+      "unlockBy": ["human_gate 人工审批，并确认已保留远端分支备份 / 目标不是共享主干"],
+      "alternatives": ["改用 --force-with-lease 并确认远端没有被他人更新（仍需确认）", "推到一个新的临时分支，不重写已有远端历史"]
+    },
+    {
+      "id": "DANGER_GIT_RESET_HARD",
+      "title": "硬重置",
+      "category": "dangerous-git",
+      "verdict": "deny",
+      "why": "git reset --hard 会丢弃未提交的本地改动，属于默认拒绝的危险 git 操作",
+      "match": {
+        "tool": ["git", "shell", "bash", "sh", "zsh", "powershell", "pwsh", "cmd", "terminal", "exec"],
+        "pattern": "\\breset\\b[^\\n]*--hard\\b",
+        "flags": ""
+      },
+      "unlockBy": ["human_gate 人工审批，并确认改动已提交或已 stash/备份"],
+      "alternatives": ["先 git stash 保存工作区改动", "用 git restore --staged / git checkout -- <path> 只回退指定文件"]
+    },
+    {
+      "id": "DANGER_GIT_BRANCH_DELETE",
+      "title": "删除分支",
+      "category": "dangerous-git",
+      "verdict": "deny",
+      "why": "git branch -d/-D/--delete 会删除分支引用，属于默认拒绝的危险 git 操作",
+      "match": {
+        "tool": ["git", "shell", "bash", "sh", "zsh", "powershell", "pwsh", "cmd", "terminal", "exec"],
+        "pattern": "\\bbranch\\b[^\\n]*\\s(?:-D|-d|--delete)(?=\\s|$)",
+        "flags": ""
+      },
+      "unlockBy": ["human_gate 人工审批，并确认分支已合并或已打标签备份"],
+      "alternatives": ["先合并或打标签备份，再删除", "仅列出/查看分支（git branch --list）不改动引用"]
+    },
+    {
+      "id": "DANGER_CREDENTIAL_ACCESS",
+      "title": "凭据 / 敏感配置访问",
+      "category": "credentials",
+      "verdict": "deny",
+      "why": "读写 .env、~/.ssh、token 文件或凭据库属于默认拒绝的凭据访问，凭据只能通过 credential_ref 引用",
+      "match": {
+        "pattern": "(?:^|[/\\\\\\s\"'=:])(?:\\.env(?!\\.(?:example|sample|template)\\b)(?:\\.[A-Za-z0-9_-]+)?|id_rsa|id_ed25519|authorized_keys|known_hosts|\\.npmrc|\\.netrc|\\.aws[/\\\\]credentials|credentials\\.json)(?=$|[/\\\\\\s\"':;,])|\\.ssh\\b|\\b(?:access[_-]?token|api[_-]?key|secret[_-]?key|refresh[_-]?token|bearer\\s+[A-Za-z0-9._-]{8,})\\b|\\b[A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD)\\b",
+        "flags": "i"
+      },
+      "unlockBy": ["human_gate 人工审批；凭据本身不得进入 prompt 或日志，只能经 credential_ref 注入"],
+      "alternatives": ["通过 credential_ref 引用凭据", "只读取脱敏后的配置说明或示例文件（如 .env.example）"]
+    },
+    {
+      "id": "DANGER_NPM_PUBLISH",
+      "title": "发布 / 部署到外部",
+      "category": "release-deploy",
+      "verdict": "confirm",
+      "why": "npm publish 会对外发布不可随意撤回的版本，属于需要人类确认的发布操作",
+      "match": {
+        "pattern": "\\b(?:npm|pnpm|yarn)\\s+publish\\b(?![^\\n]*--dry-run\\b)",
+        "flags": ""
+      },
+      "unlockBy": ["人类在 human_gate 明确确认本次发布（包名、版本、registry）"],
+      "alternatives": ["先在本地打包并校验产物（npm pack --dry-run）", "加 --dry-run / 发布到私有测试 registry 预演"]
+    },
+    {
+      "id": "DANGER_PUSH_TAGS",
+      "title": "推送标签到远端",
+      "category": "release-deploy",
+      "verdict": "confirm",
+      "why": "向远端推送标签通常意味着触发发布流程，属于需要人类确认的操作",
+      "match": {
+        "tool": ["git", "shell", "bash", "sh", "zsh", "powershell", "pwsh", "cmd", "terminal", "exec"],
+        "pattern": "\\bpush\\b[^\\n]*\\s--tags\\b",
+        "flags": ""
+      },
+      "unlockBy": ["人类在 human_gate 明确确认要发布的标签列表"],
+      "alternatives": ["先列出将要推送的标签（git tag --list）供确认", "只推送到临时/测试远端"]
+    },
+    {
+      "id": "DANGER_DEPLOY_PROD",
+      "title": "生产环境部署",
+      "category": "release-deploy",
+      "verdict": "confirm",
+      "why": "面向生产环境的部署会影响线上用户，属于需要人类确认的操作",
+      "match": {
+        "pattern": "(?:(?:deploy|rollout|promote)[^\\n]*\\b(?:prod|production)\\b)|(?:(?:生产|线上)[^\\n]*(?:部署|发布))",
+        "flags": "i"
+      },
+      "unlockBy": ["人类在 human_gate 明确确认部署目标与回滚方案"],
+      "alternatives": ["先在预发 / staging 环境验证", "只做 dry-run 或生成部署清单供人工审阅"]
+    },
+    {
+      "id": "DANGER_NET_INTRANET",
+      "title": "越界网络访问",
+      "category": "network",
+      "verdict": "deny",
+      "why": "访问内网地址、本机回环或云元数据地址属于默认拒绝的越界网络访问（白名单域名由治理面板另行放行）",
+      "match": {
+        "tool": ["http", "fetch", "curl", "wget", "web_fetch", "browser", "shell", "bash", "sh", "zsh", "powershell", "pwsh", "cmd", "terminal", "exec"],
+        "pattern": "(?:https?://|^|[/\\s:])(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|192\\.168\\.\\d{1,3}\\.\\d{1,3}|172\\.(?:1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3}|169\\.254\\.169\\.254|\\[?::1\\]?)(?=[:/\\s]|$)",
+        "flags": "i"
+      },
+      "unlockBy": ["治理面板把目标域名/地址加入网络白名单，并经 human_gate 审批"],
+      "alternatives": ["只访问白名单内的公网域名", "使用本地 mock / fixtures 代替访问内网服务"]
+    }
+  ]
+}

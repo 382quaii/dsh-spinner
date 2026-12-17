@@ -1,0 +1,110 @@
+{
+  "formatVersion": 1,
+  "manifest": {
+    "id": "tpl.deadlock",
+    "name": "互斥分支汇合死锁（反例）",
+    "version": "0.1.0",
+    "layer": "coarse",
+    "description": "条件分支的两个互斥端口各自经一个节点后又汇合到 join(all)：两路永远不能同时到达"
+  },
+  "contract": {
+    "inputs": [
+      { "name": "n", "label": "输入数值", "type": "number", "required": true, "schema": { "type": "number" } }
+    ],
+    "outputs": [
+      { "name": "reply", "label": "合并文本", "type": "string", "required": true, "schema": { "type": "string" } }
+    ],
+    "acceptance": ["任意 n 都能到达输出节点"],
+    "weaknesses": ["两路互斥，汇合方式错误"],
+    "forbid": ["不得用 all 等待互斥分支"],
+    "budget": { "tokens": 2000, "wallMs": 60000, "cost": 0 }
+  },
+  "graph": { "mode": "dataflow", "loopControllers": [], "joins": [], "state": [] },
+  "nodes": [
+    {
+      "id": "start",
+      "label": "用户输入",
+      "kind": "atom",
+      "impl": "user_input",
+      "schema": {
+        "input": { "type": "object", "properties": {}, "required": [] },
+        "output": { "type": "object", "properties": { "n": { "type": "number" } }, "required": ["n"] }
+      }
+    },
+    {
+      "id": "decide",
+      "label": "条件分支",
+      "kind": "branch",
+      "cases": [
+        { "condition": "n > 0", "port": "positive", "priority": 1 },
+        { "condition": "n <= 0", "port": "nonpositive", "priority": 2 }
+      ],
+      "elsePort": "else",
+      "schema": {
+        "input": { "type": "object", "properties": { "n": { "type": "number" } }, "required": ["n"] },
+        "output": {
+          "type": "object",
+          "properties": { "positive": { "type": "string" }, "nonpositive": { "type": "string" }, "else": { "type": "string" } },
+          "required": ["positive", "nonpositive"]
+        }
+      }
+    },
+    {
+      "id": "pos",
+      "label": "正向处理",
+      "kind": "atom",
+      "impl": "subagent",
+      "schema": {
+        "input": { "type": "object", "properties": { "value": { "type": "string" } }, "required": ["value"] },
+        "output": { "type": "object", "properties": { "result": { "type": "string" } }, "required": ["result"] }
+      }
+    },
+    {
+      "id": "neg",
+      "label": "非正处理",
+      "kind": "atom",
+      "impl": "subagent",
+      "schema": {
+        "input": { "type": "object", "properties": { "value": { "type": "string" } }, "required": ["value"] },
+        "output": { "type": "object", "properties": { "result": { "type": "string" } }, "required": ["result"] }
+      }
+    },
+    {
+      "id": "merge",
+      "label": "汇合等待",
+      "kind": "join",
+      "join": { "strategy": "all" },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": { "left": { "type": "string" }, "right": { "type": "string" } },
+          "required": ["left", "right"]
+        },
+        "output": { "type": "object", "properties": { "merged": { "type": "string" } }, "required": ["merged"] }
+      }
+    },
+    {
+      "id": "answer",
+      "label": "输出结果",
+      "kind": "atom",
+      "impl": "output",
+      "isOutput": true,
+      "schema": {
+        "input": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] },
+        "output": { "type": "object", "properties": {}, "required": [] }
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e-start-decide", "from": { "node": "start", "port": "n" }, "to": { "node": "decide", "port": "n" }, "kind": "data", "data": { "type": "number" } },
+    { "id": "e-pos", "from": { "node": "decide", "port": "positive" }, "to": { "node": "pos", "port": "value" }, "kind": "control", "data": { "type": "control" } },
+    { "id": "e-neg", "from": { "node": "decide", "port": "nonpositive" }, "to": { "node": "neg", "port": "value" }, "kind": "control", "data": { "type": "control" } },
+    { "id": "e-pos-merge", "from": { "node": "pos", "port": "result" }, "to": { "node": "merge", "port": "left" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-neg-merge", "from": { "node": "neg", "port": "result" }, "to": { "node": "merge", "port": "right" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-merge-answer", "from": { "node": "merge", "port": "merged" }, "to": { "node": "answer", "port": "text" }, "kind": "data", "data": { "type": "string" } }
+  ],
+  "loops": [],
+  "joins": [],
+  "bindings": [],
+  "meta": { "author": "dsh-forge", "source": "human" }
+}
