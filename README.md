@@ -1,6 +1,6 @@
-# dsh-spinner · P0 + P1（契约层 / 单规则治理器 / 编译器 / 投影 / 启动模板）
+# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）
 
-> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**。
+> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，把 validate / compile / project 暴露为三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）。
 > 纯 JavaScript（Node ≥ 20，ESM），**零运行时依赖**；不联网、不调用模型、不执行子进程、不执行 IR。
 > 单源规范：`../dsh-forge-architecture.md`（主规范）；入口清单：`../dsh-forge-P0-handoff.md`。二者冲突时以主规范为准。
 > **名称**：项目与 npm 包名是 `dsh-spinner`（2026-12-17 由 `dsh-forge` 改名；GitHub 仓库 `382quaii/dsh-spinner`）。主规范的文件名、架构层固有的 `forge-*` 包目录、`FORGE_E_*` 错误码与 CLI 命令 `forge-validate` 沿用原名，不在改名范围。
@@ -10,6 +10,9 @@
 ```
 dsh-spinner/
 ├─ package.json
+├─ index.js                 # 包根入口：库命名导出 + DSH 插件 name / inject / apply
+├─ cordis.patch.yml         # P1.5：DSH bundle patch（id: spinner）
+├─ src/dsh/plugin.js        # P1.5：DSH Host 薄封装（三个工具的定义 / 来源解析 / 注册与释放）
 ├─ packages/
 │  ├─ core-contracts/
 │  │  ├─ ir.schema.json     # IR 的 JSON Schema（Draft 2020-12）
@@ -40,14 +43,15 @@ dsh-spinner/
 │  ├─ repair-review-merge.json
 │  └─ research-brief.json
 ├─ docs/
-│  └─ P1-decisions.md       # P1 决策记录（Q1–Q7 按默认）+ 新增字段形状
-├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*）
+│  ├─ P1-decisions.md       # P1 决策记录（Q1–Q7 按默认）+ 新增字段形状
+│  └─ P1.5-DSH-wrapper.md   # P1.5：DSH 薄封装设计 / 安装 / 验证记录
+├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin）
 ├─ README.md
 ├─ P0-completion-report.md
 └─ P1-completion-report.md
 ```
 
-**P0 / P1 都不包含**：调度器 / runState / auto-wire（P2）、其余 5 种方言与 17 个模板（P2）、自定义方言加载器、UI / 画布、评测 / 漂移 / 市场、DSH 宿主集成（仍是纯库 + CLI，不是可加载的 DSH 插件包）。
+**P0 / P1 / P1.5 都不包含**：调度器 / runState / auto-wire（P2）、其余 5 种方言与 17 个模板（P2）、自定义方言加载器、UI / 画布 / 设置页、评测 / 漂移 / 市场、真实 runtime。P1.5 只有 DSH bundle manifest + Host 入口 + 三个只读工具（不含 systemPrompt 注入、UI 面板、自动调度）。
 
 ---
 
@@ -331,9 +335,9 @@ console.log(explain(verdict));
 
 ## 9. 当前状态
 
-- 版本 `0.2.0`（P0 + P1）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
-- 测试：202 个用例（P0 145 + P1 57）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（201 通过）。
-- P0 完成情况与规范问题清单见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`。
+- 版本 `0.3.0`（P0 + P1 + P1.5 DSH 薄封装）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
+- 测试：212 个用例（P0 145 + P1 57 + P1.5 10）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（211 通过）。
+- P0 完成情况与规范问题清单见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11。
 
 ---
 
@@ -448,3 +452,42 @@ P0 的 22 个码不变；`validateIR` 的码由 P0 测试负责覆盖，`produce
 ### 10.8 P1 明确不做
 
 DSH 宿主薄封装（按 Q7 放 P1 之后）、真实 runtime / 适配器 / UI 面板、其余 5 方言（qwen / kimi / glm / doubao / minimax）、其余 17 模板与 reserved 模板入库、自定义方言加载器、模板 `contractTests` 的真实重跑（需 runtime）、token 偏差实测（P2）。
+
+---
+
+## 11. DSH Host 薄封装（P1.5，v0.3.0）
+
+按 Q7 在 P1 之后补的 **可加载 DSH bundle**；不改 P1 纯库，只加一层 Host 适配：
+
+- `package.json`：`main` 与 `exports["."]` 指向 `./index.js`；`dsh.bundle.patch = ./cordis.patch.yml`；`files` 收好运行所需文件。
+- `cordis.patch.yml`：`- insert: - id: spinner / name: "dsh-spinner" / config: {}`（可选 config：`root`、`templatesDir`）。
+- `index.js`：库的命名导出 + 插件 `name = "dsh-spinner"` / `inject = ["tools"]` / `apply(ctx, config)`。根入口**不再默认导出 `validateIR`**（请改从 `dsh-spinner/validate` 默认导入）；命名导出 `validateIR / compile / contractHash / …` 照旧。
+- `src/dsh/plugin.js`：在 `ctx.effect` 内注册三个工具并在卸载时释放；没有 `tools` 服务时只 warn 不抛错；不注册 systemPrompt、不提供 service、不写文件、不联网、不调模型、不调度。
+
+### 11.1 三个工具
+
+| 工具 | 作用 | 参数 | 返回 |
+|---|---|---|---|
+| `spinner_validate` | `validateIR`；`gate=true` 时改用 `validateTemplate` | 来源三选一：`ir` / `file` / `template`；`gate`；`strict`（仅非 gate） | `{ok, gate, source, errors[], warnings[], contractHash?, irDigest?}` |
+| `spinner_compile` | 编译为三方言 prompt 产物（净化 → 契约 → 方言渲染 → 校验 → seal） | 来源三选一 + `dialect`（省略 = 全部三个；或 deepseek / claude / gpt）、`gate`（先过模板门禁）、`strict`、`now`（可选 ISO，复现 generatedAt） | `{ok, source, contractHash, errors[], warnings[], artifacts[]}`（artifact 结构见 §10.2） |
+| `spinner_project` | 只读投影 | 来源三选一 + `format`（`form` 默认 / `dag` / `mermaid`） | `{ok, format, source, warnings[], form?}` 或 `{..., text?}`；失败 `{ok:false, errors[]}` |
+
+**来源三选一**：`ir` = 内联 IR 对象或 IR JSON 字符串；`file` = IR JSON 路径（绝对路径；相对路径依次在 当前工作目录、`config.root`、`context.cwd` / `workspaceDir` / `workspace` / `session.cwd` 下解析）；`template` = 内置 starter 名 `feature-slice | repair-review-merge | research-brief`（也接受 `tpl.` 前缀）。同时给多个来源或一个都不给 → `SPINNER_E_INPUT`。
+
+**错误都是值**：工具 `execute` 永远返回 JSON 字符串（不向工具边界抛异常）；校验 / 编译 / 投影错误沿用 `FORGE_*` 码；输入类错误用 `SPINNER_E_INPUT`；意外异常收敛为 `SPINNER_E_INTERNAL`。
+
+### 11.2 安装状态与方式
+
+- **截至 2026-12-18 未安装进任何 DSH profile**（避免改动正在运行的 desktop profile 与会话）；已用 fake ctx 验证注册 / 卸载 / 执行与输入解析（`test/dsh-plugin.test.js`，10 个用例）。
+- 安装：bundle 已声明 `dsh.bundle.patch = ./cordis.patch.yml`，可由 DSH 的 `plugin_manager` 的 `install_bundle` 指向本包（本地路径）；或参考本机 desktop profile 的 `link:` 写法把 `dsh-spinner` 加入 profile 依赖与 `dsh.profile.bundles` 后重载。**安装后建议新开会话验证工具出现；不要为验证中断当前会话。**
+- 只读边界：三个工具不写任何文件（只读取指定 IR / 内置模板）；`file` 可读宿主进程有权限读的 IR 文件，属正常的本地配置信任边界。
+
+### 11.3 验证
+
+- 全套测试：**212 项，211 通过、1 跳过、0 失败**（P1.5 新增 10 项 `test/dsh-plugin.test.js`）。
+- 已实测：`import("dsh-spinner")` → `name=dsh-spinner`、`apply=function`、`PLUGIN_VERSION=0.3.0`；`import("dsh-spinner/validate")` 默认导出仍为函数；`dsh-spinner/authoring/compiler` 等子路径可导入。
+- 没有在真实 DSH 宿主里热加载 / 实际调用这三个工具（未安装）；若安装后 API 有出入，只需调整 `src/dsh/plugin.js` 一个文件。
+
+### 11.4 明确不做
+
+UI 配置面板 / 设置页、systemPrompt 注入、runtime / 适配器 / 自动调度、把工具调用写回 IR 或自动执行编译产物——这些都不属于薄封装。

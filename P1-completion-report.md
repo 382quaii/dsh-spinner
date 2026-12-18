@@ -2,6 +2,7 @@
 
 - **日期**：2026-12-18
 - **版本**：`0.2.0`（P0 + P1）
+- **后续**：同日已加 P1.5 DSH Host 薄封装（`0.3.0`，见 `docs/P1.5-DSH-wrapper.md` 与 README §11）。
 - **仓库**：`382quaii/dsh-spinner`（本地 `D:\86135\Documents\dsh\workspace\dsh-spinner`）
 - **依据**：`../dsh-forge-architecture.md` §5（方言）/ §7（模板）/ §11.1、§11.3 / §12 / §13.1 决定 43；`../dsh-spinner-P1-plan.md`；`docs/P1-decisions.md`（Q1–Q7 全部按默认，用户 2026-12-17 确认、2026-12-18 指示开工）。
 - **范围**：P1 = 契约哈希 + 三方言编译器 + 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁（另含 Q7 之前不做的 DSH 薄封装；见 §5）。
@@ -115,13 +116,13 @@ node --test --test-isolation=none
 11. **CLI 名称**：架构文档写 `forge compile`，实现沿用 P0 的 `forge-compile` / `forge-project` 独立 bin（与 `forge-validate` 一致）；`package.json` 已加三个 bins/scripts。`--json` 的单方言 / 多方言输出形状见 README §10.1（单方言且无 `--out` 直接输出 artifact；其余包装）。
 12. **`projectForm` 的端口只暴露机器名 `name` 与类型**（JSON Schema 的 properties 没有 label 字段）；`inputs/outputs` 用契约条目的 `label ?? name`。节点 / 边使用节点 `label`（回退到 id）。`internalName` 单独附带，供调试/自动化使用。
 13. **`projectTextDag` 的分层是忽略 `back-edge` 的最长路径分层**；同一层按 IR 节点顺序；未做布局优化或跨层对齐（纯文本展示即可读）。
-14. **P1 不做 DSH 薄封装**（按 Q7 放 P1 之后）。仓库仍是纯库 + CLI；`package.json` `private: true` 未变，未发布 npm。
+14. **P1 交付时不做 DSH 薄封装**（按 Q7 放 P1 之后）。P1 提交时仓库仍是纯库 + CLI；随后 P1.5（`0.3.0`）已补上 Host 薄封装，见 `docs/P1.5-DSH-wrapper.md` 与 README §11。`package.json` `private: true` 未变，未发布 npm。
 
 ---
 
 ## 6. 遗留 / 下一步建议
 
-- **P1 之后（Q7）**：DSH 薄封装（最小可安装 bundle：把 `forge-validate` / `forge-compile` / `forge-project` 注册为工具或命令 + 最小配置；不引入 runtime）。待用户确认是否开始。
+- **P1 之后（Q7）**：已交付 — P1.5 `0.3.0` 的 DSH 薄封装注册三个工具 `spinner_validate / spinner_compile / spinner_project`（bundle manifest + Host 入口，不引入 runtime，不含 UI）；见 `docs/P1.5-DSH-wrapper.md`。
 - **P2 运行时**：真正执行三个模板（join 输出计算、human_gate 暂停恢复、subagent 适配器）；届时再评估模板中 `join` 节点输出现象（如 `clean_gate` 的 `rounds` / `review_join` 的 `review_note`）需要 runtime 规则支撑。
 - **P2 模板治理**：`contractTests` 真实重跑 + `FORGE_E_SELF_CERT_FAILED`；`definitions` 实例化展开；token 偏差实测；方言注册表扩展（qwen/kimi/glm/doubao/minimax）与自定义方言加载。
 - **待架构确认**：`contract.minTests` 是否保留；`contractCore` 字段清单是否增减；否定式指令上限默认警告是否符合预期。

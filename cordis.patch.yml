@@ -1,0 +1,18 @@
+# Bundle patch for dsh-spinner（P1.5 DSH Host 薄封装）。
+#
+# `plugin_manager install_bundle` 安装后会把本文件加入 profile 的有序 bundle 列表，
+# 并在 Host 面挂载这一行。插件通过 `inject = ['tools']` 注册三个工具：
+#   spinner_validate / spinner_compile / spinner_project
+# 它不做 UI、不注册 systemPrompt、不调度任何任务；所有逻辑都在包内纯库里。
+#
+# 在 profile 自己的 cordis.patch.yml 里可临时禁用：
+#   - id: spinner
+#     disabled: true
+#
+# 可选 config：
+#   root: "<绝对目录>"       # 工具收到相对 file 路径时的额外查找基准（默认当前工作目录 / 上下文 cwd）
+#   templatesDir: "<目录>"   # 内置 starter 模板所在目录（默认 = 包内 templates/）
+- insert:
+    - id: spinner
+      name: "dsh-spinner"
+      config: {}

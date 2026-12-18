@@ -1,19 +1,21 @@
 {
   "name": "dsh-spinner",
-  "version": "0.2.0",
-  "description": "dsh-spinner P0+P1：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 三方言编译器 / 表单与文本 DAG 投影 / 三个启动模板",
+  "version": "0.3.0",
+  "description": "dsh-spinner：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 三方言编译器 / 投影 / 三个启动模板 + DSH Host 薄封装（validate / compile / project 三个工具）",
   "repository": {
     "type": "git",
     "url": "https://github.com/382quaii/dsh-spinner.git"
   },
   "type": "module",
+  "main": "./index.js",
   "license": "UNLICENSED",
   "private": true,
   "engines": {
     "node": ">=20"
   },
   "exports": {
-    ".": "./packages/core-contracts/validate.js",
+    ".": "./index.js",
+    "./validate": "./packages/core-contracts/validate.js",
     "./errors": "./packages/core-contracts/errors.js",
     "./schema": "./packages/core-contracts/ir.schema.json",
     "./governor": "./packages/forge-governor/arbitrate.js",
@@ -26,7 +28,27 @@
     "./authoring/dialects": "./packages/forge-authoring/dialects/index.js",
     "./authoring/sanitize": "./packages/forge-authoring/sanitize.js",
     "./authoring/lint": "./packages/forge-authoring/lint.js",
-    "./templates/*": "./templates/*"
+    "./templates/*": "./templates/*",
+    "./plugin": "./src/dsh/plugin.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "src/**/*.js",
+    "packages/**/*.js",
+    "packages/**/*.json",
+    "templates/*.json",
+    "cordis.patch.yml",
+    "docs/**/*.md",
+    "README.md",
+    "P0-completion-report.md",
+    "P1-completion-report.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
   },
   "bin": {
     "forge-validate": "./packages/forge-cli/bin/forge-validate.js",
@@ -35,6 +57,7 @@
   },
   "scripts": {
     "test": "node --test",
+    "check": "node --check index.js && node --check src/dsh/plugin.js",
     "validate": "node packages/forge-cli/bin/forge-validate.js",
     "compile": "node packages/forge-cli/bin/forge-compile.js",
     "project": "node packages/forge-cli/bin/forge-project.js"
