@@ -1,7 +1,7 @@
 {
   "name": "dsh-spinner",
-  "version": "0.9.0",
-  "description": "dsh-spinner：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 八方言编译器与自定义方言加载 / 投影 / 启动模板 + DSH Host 薄封装 + forge-runtime（调度器 / runState / auto-wire / subagent、human_gate、tool、http 适配器 / 单环 / join outputMapping）+ P3c/P3d org 层（五模式、council-v1 权重与计票、裁判独立、返工升级、干预审计）+ P4 设置页 UI（概览 / 工作台预览 / 偏好 / 方言 / 模板 / 组织模式）",
+  "version": "0.10.0",
+  "description": "dsh-spinner：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 八方言编译器与自定义方言加载 / 投影 / 启动模板 + DSH Host 薄封装 + forge-runtime（调度器 / runState / auto-wire / subagent、human_gate、tool、http 适配器 / 单环 / join outputMapping）+ P3c/P3d org 层（五模式、council-v1 权重与计票、裁判独立、返工升级、干预审计）+ P4 设置页 UI（概览 / 工作台预览 / 偏好 / 方言 / 模板 / 组织模式）+ P5a 只读可视化画布（会话顶部「画布」标签 · 分层布局 · 拖拽平移缩放 · 检查面板 · 校验锚点 · 布局持久化）",
   "repository": {
     "type": "git",
     "url": "https://github.com/382quaii/dsh-spinner.git"
@@ -39,6 +39,7 @@
     "./runtime/mapping": "./packages/forge-runtime/mapping.js",
     "./org": "./packages/forge-org/index.js",
     "./org/council": "./packages/forge-org/council.js",
+    "./canvas": "./packages/forge-canvas/index.js",
     "./templates/*": "./templates/*",
     "./plugin": "./src/dsh/plugin.js",
     "./client": "./ui/client.js",
@@ -62,7 +63,8 @@
     "P3b-completion-report.md",
     "P3c-completion-report.md",
     "P3d-completion-report.md",
-    "P4-completion-report.md"
+    "P4-completion-report.md",
+    "P5-completion-report.md"
   ],
   "dsh": {
     "bundle": {

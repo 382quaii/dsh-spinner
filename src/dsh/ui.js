@@ -1,4 +1,4 @@
-// dsh-spinner 设置页的 Host 侧（P4）：只读概览 / 预览投影与编译 / 读写 UI 偏好。
+// dsh-spinner 设置页的 Host 侧（P4）+ 只读画布 API（P5a）：只读概览 / 预览投影与编译 / 读写 UI 偏好 / 画布视图与布局。
 // 路由挂在 DSH 已有 webServer 上（同源 /api/spinner/*），不另起服务器；不读用户项目文件、不联网、不调模型。
 // 参考 dsh-context 的「设置页」做法：偏好只存插件自己的存储；页面通过同源 API 读写。
 
@@ -13,6 +13,7 @@ import { contractHash } from "../../packages/forge-authoring/contract.js";
 import { BUILTIN_DIALECT_IDS, loadDialects } from "../../packages/forge-authoring/dialects/index.js";
 import { loadCustomDialects, defaultCustomDialectDir } from "../../packages/forge-authoring/dialect-loader.js";
 import { ORG_PATTERNS } from "../../packages/forge-org/index.js";
+import { buildCanvasModel } from "../../packages/forge-canvas/index.js";
 import {
   STARTER_TEMPLATE_IDS,
   DEFAULT_PREFERENCES,
@@ -20,7 +21,11 @@ import {
   validatePreferencesPatch,
   readPreferences,
   writePreferences,
-  preferencesFile
+  preferencesFile,
+  canvasLayoutsFile,
+  readCanvasLayouts,
+  writeCanvasLayouts,
+  sanitizeLayoutPositions
 } from "./preferences.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -32,7 +37,9 @@ export const SPINNER_TOOL_NAMES = Object.freeze(["spinner_validate", "spinner_co
 export const SPINNER_API = Object.freeze({
   overview: "/api/spinner/overview",
   preferences: "/api/spinner/preferences",
-  preview: "/api/spinner/preview"
+  preview: "/api/spinner/preview",
+  canvas: "/api/spinner/canvas",
+  canvasLayout: "/api/spinner/canvas-layout"
 });
 
 /** 五种 org 模式的说明元数据（展示用；真实构造在 forge-org/patterns.js）。 */
@@ -52,7 +59,8 @@ export const SPINNER_CAPABILITIES = Object.freeze([
   { id: "p3a", title: "join 输出映射 · tool / http 适配器", detail: "outputMapping 契约化与求值器；tool / http 适配器" },
   { id: "p3b", title: "八内置方言 · 自定义方言", detail: "deepseek / claude / gpt / gemini / kimi / qwen / grok / generic + 自定义方言目录加载" },
   { id: "p3c/p3d", title: "org 层五模式 · council-v1", detail: "flat / phased / pair / editor-review / council；裁判独立、返工升级、干预审计、权重计票" },
-  { id: "p4", title: "设置页 · 工作台预览 · 偏好", detail: "本页：概览 / 工作台（模板投影与提示词预览）/ 偏好设置 / 方言 / 模板 / 组织模式" }
+  { id: "p4", title: "设置页 · 工作台预览 · 偏好", detail: "设置页：概览 / 工作台（模板投影与提示词预览）/ 偏好设置 / 方言 / 模板 / 组织模式" },
+  { id: "p5", title: "只读可视化画布", detail: "会话顶部「画布」标签：分层布局、拖拽/平移/缩放、节点与边的检查面板、校验锚点、布局持久化；不改 IR" }
 ]);
 
 function diag(code, pathStr, message, extra = {}) {
@@ -233,9 +241,25 @@ export function buildPreview({ template, dialect, strict, now, templatesDir = DE
   };
 }
 
+/**
+ * 构造只读画布视图（P5a）：只对内置模板，不写 IR / 不改契约；可带已保存的节点坐标。
+ * @returns {{ok:true, canvas:object, layoutMeta:object} | {ok:false, errors:object[]}}
+ */
+export function buildCanvas({ template, templatesDir = DEFAULT_TEMPLATES_DIR, layouts = undefined } = {}) {
+  if (typeof template !== "string" || !STARTER_TEMPLATE_IDS.includes(template)) {
+    return { ok: false, errors: [diag("SPINNER_E_INPUT", "template", `未知的内置模板 "${String(template)}"；可用：${STARTER_TEMPLATE_IDS.join(" / ")}`)] };
+  }
+  const loaded = loadTemplateIr(templatesDir, template);
+  if (!loaded.ok) return { ok: false, errors: loaded.errors };
+  const layout = layouts && typeof layouts === "object" ? layouts : {};
+  const model = buildCanvasModel(loaded.ir, { layout: layout[template], templateId: template });
+  return { ok: true, canvas: model, layoutMeta: { template, hasSavedLayout: Boolean(layout[template]) } };
+}
+
 export function createSpinnerApi(options = {}) {
   const templatesDir = options.templatesDir ?? DEFAULT_TEMPLATES_DIR;
   const file = options.preferencesFile ?? preferencesFile(options.env ?? process.env);
+  const layoutsFile = options.layoutsFile ?? canvasLayoutsFile(options.env ?? process.env);
 
   function updatePreferences(patch) {
     const check = validatePreferencesPatch(patch);
@@ -258,13 +282,58 @@ export function createSpinnerApi(options = {}) {
     }
   }
 
+  function canvas(params = {}) {
+    const template = params?.template;
+    if (typeof template !== "string" || !STARTER_TEMPLATE_IDS.includes(template)) {
+      return { ok: false, errors: [diag("SPINNER_E_INPUT", "template", `未知的内置模板 "${String(template)}"；可用：${STARTER_TEMPLATE_IDS.join(" / ")}`)] };
+    }
+    const loaded = loadTemplateIr(templatesDir, template);
+    if (!loaded.ok) return { ok: false, errors: loaded.errors };
+    const saved = readCanvasLayouts(layoutsFile);
+    const model = buildCanvasModel(loaded.ir, { layout: saved.layouts[template], templateId: template });
+    return {
+      ok: true,
+      canvas: model,
+      layoutMeta: { template, file: layoutsFile, exists: saved.exists, error: saved.error, hasSavedLayout: Boolean(saved.layouts[template]) }
+    };
+  }
+
+  /** 保存 / 清除某个模板的节点坐标（仅视图状态；不写 IR、不影响契约哈希）。 */
+  function updateCanvasLayout(body = {}) {
+    const template = body?.template;
+    if (typeof template !== "string" || !STARTER_TEMPLATE_IDS.includes(template)) {
+      return { ok: false, errors: [diag("SPINNER_E_INPUT", "template", `未知的内置模板 "${String(template)}"；可用：${STARTER_TEMPLATE_IDS.join(" / ")}`)] };
+    }
+    const current = readCanvasLayouts(layoutsFile);
+    const next = { ...current.layouts };
+    if (body.clear === true) {
+      delete next[template];
+    } else {
+      if (!body.positions || typeof body.positions !== "object" || Array.isArray(body.positions)) {
+        return { ok: false, errors: [diag("SPINNER_E_INPUT", "positions", "positions 必须是 {nodeId:{x,y}} 对象；或用 {clear:true} 清除")] };
+      }
+      const clean = sanitizeLayoutPositions(body.positions);
+      if (Object.keys(clean).length === 0) return { ok: false, errors: [diag("SPINNER_E_INPUT", "positions", "positions 里没有合法的有限数字坐标")] };
+      next[template] = clean;
+    }
+    try {
+      const layouts = writeCanvasLayouts(layoutsFile, next);
+      return { ok: true, template, cleared: body.clear === true, layouts, positions: layouts[template] ?? null };
+    } catch (e) {
+      return { ok: false, errors: [diag("SPINNER_E_LAYOUT_IO", "layout", `保存画布布局失败：${e?.message ?? e}`)] };
+    }
+  }
+
   return {
     preferenceFile: file,
+    layoutsFile,
     templatesDir,
     overview: () => buildOverview({ templatesDir, prefsFile: file }),
     updatePreferences,
     resetPreferences,
-    preview: (params = {}) => buildPreview({ ...params, templatesDir })
+    preview: (params = {}) => buildPreview({ ...params, templatesDir }),
+    canvas,
+    updateCanvasLayout
   };
 }
 
@@ -291,7 +360,7 @@ async function readJsonBody(req, limit = 256 * 1024) {
   }
 }
 
-/** 构造三个同源路由（纯函数，便于测试直接调用 handler）。 */
+/** 构造五个同源路由（纯函数，便于测试直接调用 handler）。 */
 export function createSpinnerRoutes(api) {
   const json = (handler, allowed) => async (req, res) => {
     const method = String(req?.method ?? "GET").toUpperCase();
@@ -325,11 +394,23 @@ export function createSpinnerRoutes(api) {
     if (body.now !== undefined && typeof body.now !== "string") return { ok: false, errors: [diag("SPINNER_E_INPUT", "now", "now 必须是 ISO 时间字符串")] };
     return api.preview({ template: body.template, dialect: body.dialect, strict: body.strict, now: body.now });
   }, ["POST"]);
+  const canvas = json(async (req) => {
+    const body = await readJsonBody(req);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, errors: [diag("SPINNER_E_INPUT", "", "请求体必须是 JSON 对象")] };
+    return api.canvas({ template: body.template });
+  }, ["POST"]);
+  const canvasLayout = json(async (req) => {
+    const body = await readJsonBody(req);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, errors: [diag("SPINNER_E_INPUT", "", "请求体必须是 JSON 对象")] };
+    return api.updateCanvasLayout(body);
+  }, ["POST"]);
 
   return [
     { kind: "exact", path: SPINNER_API.overview, handler: overview },
     { kind: "exact", path: SPINNER_API.preferences, handler: preferences },
-    { kind: "exact", path: SPINNER_API.preview, handler: preview }
+    { kind: "exact", path: SPINNER_API.preview, handler: preview },
+    { kind: "exact", path: SPINNER_API.canvas, handler: canvas },
+    { kind: "exact", path: SPINNER_API.canvasLayout, handler: canvasLayout }
   ];
 }
 

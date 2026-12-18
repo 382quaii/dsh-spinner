@@ -63,7 +63,7 @@ const getDef = (defs, name) => defs.find((d) => d.name === name);
 test("bundle manifest 与包根入口：dsh.bundle.patch 指向 cordis.patch.yml，main/exports 指向 index.js，引用文件都存在", () => {
   const pj = readJson("package.json");
   assert.equal(pj.name, "dsh-spinner");
-  assert.equal(pj.version, "0.9.0");
+  assert.equal(pj.version, "0.10.0");
   assert.equal(pj.main, "./index.js");
   assert.equal(pj.exports["."], "./index.js");
   assert.equal(pj.exports["./validate"], "./packages/core-contracts/validate.js");
@@ -93,7 +93,7 @@ test("包根导出：保留库 API 的命名导出，并新增 DSH 插件需要�
   for (const fn of ["validateIR", "validateTemplate", "compile", "compileAll", "contractHash", "projectForm", "projectTextDag", "toMermaid", "canonicalJson"]) {
     assert.equal(typeof pkg[fn], "function", `根入口应导出 ${fn}`);
   }
-  assert.equal(pkg.PLUGIN_VERSION, "0.9.0");
+  assert.equal(pkg.PLUGIN_VERSION, "0.10.0");
   assert.equal(pkg.default, undefined, "根出口不再默认导出 validateIR（避免被宿主误当作插件函数）；请从 dsh-spinner/validate 默认导入");
   assert.deepEqual([...TOOL_NAMES], ["spinner_validate", "spinner_compile", "spinner_project"]);
   assert.deepEqual([...STARTER_TEMPLATES], ["feature-slice", "repair-review-merge", "research-brief"]);

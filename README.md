@@ -1,6 +1,6 @@
-# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime + P3a + P3b（八方言与自定义方言加载）+ P3c/P3d（org 层五模式）+ P4 设置页 UI
+# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime + P3a + P3b（八方言与自定义方言加载）+ P3c/P3d（org 层五模式）+ P4 设置页 UI + P5a 只读画布
 
-> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）；P2 交付 **`forge-runtime`**（调度器 `next(state, ir)`、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算）；P3a 对齐 **join 输出映射**（`node.outputMapping` 纳入契约边界、内置求值器、三个模板的 join 显式映射）并补齐 **`tool` / `http` 适配器**；P3b 补齐 **五个方言（gemini / kimi / qwen / grok / generic）→ 共 8 个内置方言** + **自定义方言加载器**（字段完整 + 契约一致性检查，`~/.dsh/forge/dialects/*.json`）；P3c 交付 **org 层**（flat / phased / pair 模式、角色与阶段、裁判独立校验、返工上限自动升级 human_gate、运行时干预审计与重放、org 切换不改 flow IR）；P3d 补齐 **editor-review 与 council 模式**（council-v1 权重公式、open 理由聚类计票 / binary 盲投、平票交 human_gate）；P4 交付 **设置页 UI**（DSH 设置分区 `dsh-spinner`：概览 / 工作台实时只读预览 / 偏好设置 / 方言 / 模板 / 组织模式；同源 `/api/spinner/*`；偏好存 `<DSH_HOME|~/.dsh>/storages/dsh-spinner/preferences.json`）。
+> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）；P2 交付 **`forge-runtime`**（调度器 `next(state, ir)`、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算）；P3a 对齐 **join 输出映射**（`node.outputMapping` 纳入契约边界、内置求值器、三个模板的 join 显式映射）并补齐 **`tool` / `http` 适配器**；P3b 补齐 **五个方言（gemini / kimi / qwen / grok / generic）→ 共 8 个内置方言** + **自定义方言加载器**（字段完整 + 契约一致性检查，`~/.dsh/forge/dialects/*.json`）；P3c 交付 **org 层**（flat / phased / pair 模式、角色与阶段、裁判独立校验、返工上限自动升级 human_gate、运行时干预审计与重放、org 切换不改 flow IR）；P3d 补齐 **editor-review 与 council 模式**（council-v1 权重公式、open 理由聚类计票 / binary 盲投、平票交 human_gate）；P4 交付 **设置页 UI**（DSH 设置分区 `dsh-spinner`：概览 / 工作台实时只读预览 / 偏好设置 / 方言 / 模板 / 组织模式；同源 `/api/spinner/*`；偏好存 `<DSH_HOME|~/.dsh>/storages/dsh-spinner/preferences.json`）；P5a 交付 **只读可视化画布**（会话顶部「画布」标签 `conversation.view`：分层换行布局、SVG 平移/缩放/适应/拖节点/重排、节点与边检查面板、校验错误锚点、布局坐标持久化到 `<DSH_HOME|~/.dsh>/storages/dsh-spinner/canvas-layouts.json`；不改 IR）。
 > 纯 JavaScript（Node ≥ 20，ESM），**零运行时依赖**；不联网、不调用模型、不执行子进程、不执行 IR。
 > 单源规范：`../dsh-forge-architecture.md`（主规范）；入口清单：`../dsh-forge-P0-handoff.md`。二者冲突时以主规范为准。
 > **名称**：项目与 npm 包名是 `dsh-spinner`（2026-12-17 由 `dsh-forge` 改名；GitHub 仓库 `382quaii/dsh-spinner`）。主规范的文件名、架构层固有的 `forge-*` 包目录、`FORGE_E_*` 错误码与 CLI 命令 `forge-validate` 沿用原名，不在改名范围。
@@ -14,8 +14,8 @@ dsh-spinner/
 ├─ cordis.patch.yml         # P1.5：DSH bundle patch（id: spinner）
 ├─ src/dsh/plugin.js        # P1.5：DSH Host 薄封装（三个工具的定义 / 来源解析 / 注册与释放）
 ├─ src/dsh/ui.js            # P4：设置页 Host API（overview / preferences / preview 同源路由）
-├─ src/dsh/preferences.js   # P4：UI 偏好校验 / 归一 / 原子持久化
-├─ ui/client.js             # P4：Web Client 设置页（settings.section · 六个标签 · 无构建纯 React.createElement）
+├─ src/dsh/preferences.js   # P4/P5：UI 偏好 + 画布布局坐标校验 / 归一 / 原子持久化
+├─ ui/client.js             # P4/P5：Web Client（settings.section 六个标签 + conversation.view「画布」只读 SVG 画布 · 无构建纯 React.createElement）
 ├─ packages/
 │  ├─ core-contracts/
 │  │  ├─ ir.schema.json     # IR 的 JSON Schema（Draft 2020-12）
@@ -42,6 +42,9 @@ dsh-spinner/
 │  │  ├─ patterns.js        # flat / phased / pair / editor-review / council 五种模式构造 + 角色归属（不改入参、不改 flow 契约）
 │  │  ├─ council.js         # P3d：council-v1 权重（computeCouncilWeights）、计票（tallyCouncilVotes）、平票 human_gate
 │  │  └─ state.js           # state.org 初始化与角色解析（roleOverrides 优先）
+│  ├─ forge-canvas/         # P5a：只读画布视图模型（纯函数）
+│  │  ├─ index.js           # 导出 buildCanvasModel / computeLayers / 常量（"./canvas"）
+│  │  └─ model.js           # 分层换行布局 / 节点 / 边 / 端口 / 分支条件 / 循环 / org / 校验锚点 / stats
 │  ├─ forge-runtime/        # P2：运行时（调度器 / 状态机 / 适配器 / auto-wire）
 │  │  ├─ index.js           # createRuntime + 默认单例 + 全部导出（"./runtime"）
 │  │  ├─ runtime.js         # start / pause / resume / step / stop / state / checkpoint / resumeGate / replay
@@ -69,8 +72,9 @@ dsh-spinner/
 │  ├─ P3b-dialects.md       # P3b：八个内置方言、自定义方言格式与加载规则
 │  ├─ P3c-org.md            # P3c：org 层结构、模式、校验、返工升级、干预
 │  ├─ P3d-org-modes.md      # P3d：editor-review / council 模式、council-v1 权重与计票
-│  └─ P4-ui.md              # P4：设置页 UI 设计、Host API、偏好、实测、限制
-├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin；P2：p2.*；P3a：p3.*；P3b：p3b.*；P3c：p3c.org；P3d：p3d.org-modes；P4：p4.ui）
+│  ├─ P4-ui.md              # P4：设置页 UI 设计、Host API、偏好、实测、限制
+│  └─ P5-canvas.md          # P5a：只读可视化画布（入口 / 模型 / API / 交互 / 实测 / 限制）
+├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin；P2：p2.*；P3a：p3.*；P3b：p3b.*；P3c：p3c.org；P3d：p3d.org-modes；P4：p4.ui；P5：p5.canvas）
 ├─ README.md
 ├─ P0-completion-report.md
 ├─ P1-completion-report.md
@@ -79,10 +83,11 @@ dsh-spinner/
 ├─ P3b-completion-report.md
 ├─ P3c-completion-report.md
 ├─ P3d-completion-report.md
-└─ P4-completion-report.md
+├─ P4-completion-report.md
+└─ P5-completion-report.md
 ```
 
-**仍未包含**：其余 17 个模板、org 图表 UI / 画布编辑器、返工自动回滚重做、`bounds.retries` 重试策略、`contractTests` 的真实模型重跑、评测 / 漂移 / 市场、runtime 控制面板（run/pause/intervene 不暴露在 UI）。P2/P3a 的 runtime 只做图调度、状态机与适配器层：不调用模型、不起子进程（真正执行交给注入的适配器；tool 执行器 / fetch 由宿主提供）；DSH 薄封装仍只有三个只读工具（P4 的 UI 只读预览 + 偏好，不含 systemPrompt 注入、自动调度）。
+**仍未包含**：其余 17 个模板、org 图表 UI / 可编辑画布（P5c）、画布运行态叠加（P5b）、返工自动回滚重做、`bounds.retries` 重试策略、`contractTests` 的真实模型重跑、评测 / 漂移 / 市场、runtime 控制面板（run/pause/intervene 不暴露在 UI）。P2/P3a 的 runtime 只做图调度、状态机与适配器层：不调用模型、不起子进程（真正执行交给注入的适配器；tool 执行器 / fetch 由宿主提供）；DSH 薄封装仍只有三个只读工具（P4/P5a 的 UI 只做只读预览、偏好与布局坐标，不含 systemPrompt 注入、自动调度）。
 
 ---
 
@@ -366,9 +371,9 @@ console.log(explain(verdict));
 
 ## 9. 当前状态
 
-- 版本 `0.9.0`（P0 + P1 + P1.5 + P2 runtime + P3a + P3b + P3c + P3d + P4 设置页 UI）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
-- 测试：290 个用例（P0 145 + P1 57 + P1.5 10 + P2 22 + P3a 20 + P3b 9 + P3c 11 + P3d 8 + P4 8）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（289 通过）。
-- P0 见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11；P2 见 `P2-completion-report.md`、`docs/P2-runtime.md`、§12；P3a 见 `P3a-completion-report.md`、`docs/P3-align-adapters.md`、§13；P3b 见 `P3b-completion-report.md`、`docs/P3b-dialects.md`、§14；P3c 见 `P3c-completion-report.md`、`docs/P3c-org.md`、§15；P3d 见 `P3d-completion-report.md`、`docs/P3d-org-modes.md`、§16。
+- 版本 `0.10.0`（P0 + P1 + P1.5 + P2 runtime + P3a + P3b + P3c + P3d + P4 设置页 UI + P5a 只读画布）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
+- 测试：297 个用例（P0 145 + P1 57 + P1.5 10 + P2 22 + P3a 20 + P3b 9 + P3c 11 + P3d 8 + P4 8 + P5 7）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（296 通过）。
+- P0 见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11；P2 见 `P2-completion-report.md`、`docs/P2-runtime.md`、§12；P3a 见 `P3a-completion-report.md`、`docs/P3-align-adapters.md`、§13；P3b 见 `P3b-completion-report.md`、`docs/P3b-dialects.md`、§14；P3c 见 `P3c-completion-report.md`、`docs/P3c-org.md`、§15；P3d 见 `P3d-completion-report.md`、`docs/P3d-org-modes.md`、§16；P4 见 `P4-completion-report.md`、`docs/P4-ui.md`、§17；P5a 见 `P5-completion-report.md`、`docs/P5-canvas.md`、§18。
 
 ---
 
@@ -905,4 +910,45 @@ DSH Desktop 中按 `Ctrl+,` 打开 **设置** → 左侧 **dsh-spinner**。分�
 ### 17.5 实测与测试
 
 - DSH Desktop 运行中实测：`Ctrl+,` → 设置侧栏出现 **dsh-spinner**；概览渲染 8/3/5/3 统计与能力地图；工作台选 `feature-slice / deepseek` 显示「校验通过 / 模板门禁通过 / 编译通过」与 `11 节点 · 25 边 · 1 join`；偏好页开关 `showDiagnostics` 保存后出现绿色「诊断显示已保存」且磁盘文件 `"showDiagnostics": true`，存储信息「存在」变为「是」；点「恢复默认偏好」后开关恢复关闭且文件回到全默认。
-- `test/p4.ui.test.js`（8）：偏好校验/归一/原子读写/损坏回退；overview 字段；偏好 API 保存/拒绝非法/reset；preview 三模板 × 八方言 + 未知输入；路由方法与错误码（405/400/413/坏 JSON）；`registerSpinnerRoutes` 注册/释放/优雅失败；Client 清单 + vm 沙箱中执行 `ui/client.js` 验证 `settings.section` 注册与降级；Host `apply` 的 webServer 注入与工具注册共存。全套 290 项（289 通过 + 1 沙箱跳过）。
+- `test/p4.ui.test.js`（8）：偏好校验/归一/原子读写/损坏回退；overview 字段；偏好 API 保存/拒绝非法/reset；preview 三模板 × 八方言 + 未知输入；路由方法与错误码（405/400/413/坏 JSON）；`registerSpinnerRoutes` 注册/释放/优雅失败；Client 清单 + vm 沙箱中执行 `ui/client.js` 验证 `settings.section` 注册与降级；Host `apply` 的 webServer 注入与工具注册共存。（P4 当时全套 290 项；P5a 后路由扩为 5 条、Client 注册 2 个槽，测试断言已同步，全套 297。）
+
+---
+
+## 18. P5a：只读可视化画布（v0.10.0）
+
+在会话顶部栏新增 **画布** 标签（`conversation.view`，id `spinner-canvas`，order 25，位于「上下文」与「编队」之间）——一个**只读**的编排图检查画布：拖拽/平移/缩放只改视图与布局坐标，不改 IR。设计见 `docs/P5-canvas.md`，验收见 `P5-completion-report.md`。
+
+### 18.1 入口与只读边界
+
+- `ui/client.js` 的 `apply` 同时注册 `settings.section`（设置页）与 `conversation.view`（画布标签，label `画布`）。
+- 不调用 runtime、不编辑 IR/参数/连线、不读用户工作区文件；除同源 `/api/spinner/*` 外不联网、不调模型。
+- 唯一的写：把当前模板的节点坐标存入 `<DSH_HOME 或 ~/.dsh>/storages/dsh-spinner/canvas-layouts.json`（`{version:1, layouts:{templateId:{nodeId:{x,y}}}}`，原子写，坐标 ±1e6、最多 500 节点）。「重排」清除该模板布局并回到自动分层。坐标不影响契约哈希或 manifest。
+
+### 18.2 画布模型（`packages/forge-canvas`，导出 `dsh-spinner/canvas`）
+
+`buildCanvasModel(ir, {layout?, templateId?})`（纯函数）：`validateIR` + `contractHash` + `irDigest`；Kahn 最长路径分层（忽略 `back-edge`，余环有界松弛兜底），层内按前驱重心排序；长链每 `MAX_COLUMNS=5` 层换一带（带内左→右、带间自上而下）；节点 `200×84`、列距 72、行距 30、带距 72、padding 40。
+
+- **节点**：`category`（`input / output / branch / join / human / loop / atom`）、`inputs/outputs`（从 schema properties 推导 `name/type/required`）、`badges`（intent、role、★ judge、join 策略、human_gate、onError、loop id、output 等）、`role/roleName/isJudge/isOutput`、`intent{goal,acceptance}`、`bounds/isolation/join/cases/elsePort/onError/hasOutputMapping`、`errorCount/warningCount`、`raw`。
+- **边**：`variant`：`loop`（kind=back-edge，标签 `↺ loop.id`）、`branch`（control 或源为 branch，标签 `<port>: <condition>`，condition 取源节点 cases；无 case 的 else 标 `else`）、`join`（指向 join，标签为 `join.strategy`）、其余 `data`；带 `fromPortIndex/toPortIndex` 用于端口锚点对齐；`condition`、`raw`。
+- **附带**：`loops`（controller / termination / maxIterations / budget / checkpoint）、`org` 摘要（若 IR 有 org）、`stats`、`bounds`、`template`、`savedLayoutUsed`、`validation{ok,errors,warnings}`（错误带 `nodeId` 锚点：解析 `nodes[<idx>]` / `nodes.<id>` 路径）。
+- 三模板分层换行结果：feature-slice 11 层 → 3 带；repair-review-merge 14 层 → 3 带；research-brief 17 层 → 4 带。校验锚点示例：`fixtures/schema-missing.json` → `FORGE_E_SCHEMA_MISSING` 定位到 `nodes[1].schema.input` 对应节点。
+
+### 18.3 Host API（P4 的 5 条路由）
+
+| 路由 | 方法 | 说明 |
+|---|---|---|
+| `/api/spinner/canvas` | POST `{template}` | 返回 `{ok:true, canvas:<画布模型>, layoutMeta:{template,file,exists,error,hasSavedLayout}}`；仅三个内置模板，未知模板 400 `SPINNER_E_INPUT` |
+| `/api/spinner/canvas-layout` | POST `{template, positions:{nodeId:{x,y}}}` 或 `{template, clear:true}` | 保存/清除该模板的节点坐标；返回 `{ok:true, template, cleared, layouts, positions}`；非法 positions 400；IO 失败 `SPINNER_E_LAYOUT_IO` |
+
+完整路由集：`overview / preferences / preview / canvas / canvas-layout`（后两条为 P5a 新增；P4 的 `docs/P4-ui.md`「三条路由」表述以此为准）。`buildCanvas({template, templatesDir?, layouts?})` 与 `createSpinnerApi({layoutsFile?})` 也可直接调用。
+
+### 18.4 交互（`SpinnerCanvas`）
+
+- 顶部条：标题 + 只读 pill、模板下拉、校验通过/失败 pill、节点·边统计、contractHash 短哈希、保存提示、刷新。
+- 画布：React 渲染的内联 SVG（无 iframe、无新依赖、无 HTML 注入）；滚轮以鼠标为中心缩放（0.25–2.5×）；拖空白平移；拖节点（>3px 判拖动）松手保存坐标；单击节点/边选中；点空白清空。节点卡显示类别色带、标题、id、徽标、错误红边与「⚠ N 个校验问题」、端口圆点；边区分类别：数据灰实线、分支橙虚线带条件标签（标签绘制在节点上层）、join 紫、loop 橙虚线带 `↺ loop.id`、选中蓝加粗、宽透明命中区。右上缩放条：`− 百分比 + 适应 100% 重排`；左下类别图例。
+- Inspector（右侧可滚动）：概览（模板/描述/标签/统计/校验诊断可点击定位节点/org/循环/契约哈希）；节点（intent 目标+验收、kind、层、坐标、角色、join、onError、bounds、isolation、端口表、分支 cases、本节点校验、原始 JSON 折叠）；边（from/to、condition、label、variant 说明、原始 JSON）。
+
+### 18.5 实测与测试
+
+- DSH Desktop 实测：顶部出现 **画布**（order 25 介于上下文与编队之间）；点击打开后加载 `feature-slice`：`校验通过`、`11 节点 · 25 边`、`sha256:edbf853d46…544d73`；点「需求澄清」→ Inspector 显示意图/验收/端口/原始 JSON；拖动该节点 → 顶部提示「布局已保存（仅坐标，不改 IR）」，坐标变 L1·323,90，磁盘 `canvas-layouts.json` 写入 11 个节点坐标；点「重排」→ 提示「已重排：恢复自动分层」，磁盘 layouts 清空。新增 Host 路由后旧进程 404，`plugin_manager set_plugin include:spinner` 关→开重新装载后生效（非重启 DSH）。
+- `test/p5.canvas.test.js`（7）：模型（feature-slice 全字段、换行布局、分类、边变体/分支条件标签、join 策略、不改原 IR）；human_gate/loop 回边/校验错误锚点；保存坐标覆盖/非法坐标回退/org 叠加（pair：draft=reviewer）且哈希不变；布局存储路径/清洗/原子写/损坏回退；`buildCanvas` 成功与错误；画布 API 保存→读取→清除与 400/405；Client 源码 + VM 注册（settings.section + conversation.view，`spinner-canvas` order 25 label 画布）。全套 297 项（296 通过 + 1 既有沙箱跳过）。

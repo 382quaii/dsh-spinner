@@ -1,5 +1,5 @@
 /**
- * dsh-spinner — Web Client settings page (P4).
+ * dsh-spinner — Web Client settings page (P4) + read-only orchestration canvas tab (P5a).
  *
  * A single settings.section contribution in the DSH Settings page, inspired by the
  * preferences-card layout of dsh-context: tabs + grouped cards + small controls.
@@ -24,7 +24,9 @@
       var API = {
         overview: '/api/spinner/overview',
         preferences: '/api/spinner/preferences',
-        preview: '/api/spinner/preview'
+        preview: '/api/spinner/preview',
+        canvas: '/api/spinner/canvas',
+        canvasLayout: '/api/spinner/canvas-layout'
       };
       var TABS = [
         ['overview', '概览'],
@@ -688,6 +690,570 @@
         );
       }
 
+      // =====================================================================
+      // P5a：只读编排画布（会话顶部「画布」标签页 · conversation.view）
+      // 只读预览 + 可交互查看：拖动节点 / 平移 / 缩放只改视图与布局坐标，不改 IR。
+      // =====================================================================
+      var CANVAS_TEMPLATE_OPTIONS = [
+        ['feature-slice', '功能切片交付'],
+        ['repair-review-merge', '修复审阅合并'],
+        ['research-brief', '研究简报']
+      ];
+      var CANVAS_CAT_LABEL = { atom: '步骤', input: '输入', output: '输出', branch: '分支', join: '汇合', human: '人工', loop: '循环' };
+      var CANVAS_CAT_ORDER = ['atom', 'input', 'output', 'branch', 'join', 'human', 'loop'];
+      var CANVAS_EDGE_COLORS = { data: '#94a3b8', branch: '#d97706', join: '#7c3aed', loop: '#ea580c' };
+
+      var CANVAS_CSS = [
+        '.sp-cv-root{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;color:var(--dsw-alias-label-primary,#1f2328);font-size:13px;line-height:1.5;background:var(--dsw-alias-bg-base,#f8fafc);}',
+        '.sp-cv-root *{box-sizing:border-box;}',
+        '.sp-cv-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--dsw-alias-border-l1,#e5e7eb);background:var(--dsw-alias-bg-layer-1,#ffffff);}',
+        '.sp-cv-title{margin:0;font-size:15px;font-weight:650;display:flex;align-items:center;gap:8px;line-height:1.3;}',
+        '.sp-cv-select{width:auto;min-width:168px;padding:4px 8px;font-size:12px;}',
+        '.sp-cv-spacer{flex:1 1 auto;}',
+        '.sp-cv-body{flex:1 1 auto;display:flex;min-height:0;min-width:0;position:relative;}',
+        '.sp-cv-viewport{position:relative;flex:1 1 auto;min-width:0;overflow:hidden;background-color:var(--dsw-alias-bg-base,#f8fafc);background-image:radial-gradient(circle,rgba(127,127,127,.24) 1px,transparent 1.2px);background-size:22px 22px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;}',
+        '.sp-cv-viewport.panning{cursor:grabbing;}',
+        '.sp-cv-svg{display:block;width:100%;height:100%;}',
+        '.sp-cv-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;}',
+        '.sp-cv-inspector{flex:0 0 324px;max-width:38%;min-width:250px;border-left:1px solid var(--dsw-alias-border-l1,#e5e7eb);background:var(--dsw-alias-bg-layer-1,#ffffff);overflow:auto;padding:12px 14px 20px;display:flex;flex-direction:column;gap:10px;}',
+        '.sp-cv-ins-title{font-size:14px;font-weight:650;display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0;}',
+        '.sp-cv-sec{font-size:11px;font-weight:650;color:var(--dsw-alias-label-secondary,#6b7280);letter-spacing:.3px;margin:6px 0 0;}',
+        '.sp-cv-kv{display:grid;grid-template-columns:max-content 1fr;gap:3px 10px;font-size:12px;margin:0;}',
+        '.sp-cv-kv dt{color:var(--dsw-alias-label-secondary,#6b7280);}',
+        '.sp-cv-kv dd{margin:0;word-break:break-word;}',
+        '.sp-cv-ports{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;}',
+        '.sp-cv-port-col{border:1px solid var(--dsw-alias-border-l1,#e5e7eb);border-radius:8px;padding:6px 8px;background:var(--dsw-alias-bg-layer-2,#f9fafb);min-width:0;}',
+        '.sp-cv-port-col .hd{font-weight:600;margin-bottom:2px;color:var(--dsw-alias-label-secondary,#6b7280);}',
+        '.sp-cv-port-col .it{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+        '.sp-cv-errline{display:flex;gap:6px;align-items:flex-start;border-radius:8px;padding:6px 8px;font-size:11.5px;background:rgba(185,28,28,.07);color:var(--dsw-alias-state-error-primary,#b91c1c);border:1px solid rgba(185,28,28,.22);cursor:pointer;text-align:left;width:100%;font-family:inherit;line-height:1.45;}',
+        '.sp-cv-errline.warn{background:rgba(180,83,9,.08);color:#b45309;border-color:rgba(180,83,9,.25);}',
+        '.sp-cv-raw{max-height:220px;font-size:11px;}',
+        '.sp-cv-node{cursor:default;}',
+        '.sp-cv-node-bg{fill:var(--dsw-alias-bg-layer-1,#ffffff);stroke:var(--dsw-alias-border-l2,#94a3b8);stroke-width:1.2;filter:drop-shadow(0 1px 2px rgba(0,0,0,.12));}',
+        '.sp-cv-node:hover .sp-cv-node-bg{stroke:var(--sp-cat,#64748b);}',
+        '.sp-cv-node.selected .sp-cv-node-bg{stroke:var(--dsw-alias-brand-primary,#2563eb);stroke-width:2.2;}',
+        '.sp-cv-node.has-error .sp-cv-node-bg{stroke:var(--dsw-alias-state-error-primary,#b91c1c);stroke-width:2;}',
+        '.sp-cv-node-title{font-size:12.5px;font-weight:650;fill:var(--dsw-alias-label-primary,#111827);}',
+        '.sp-cv-node-sub{font-size:9.8px;fill:var(--dsw-alias-label-secondary,#64748b);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}',
+        '.sp-cv-node-badge{font-size:9.3px;fill:var(--dsw-alias-label-secondary,#64748b);}',
+        '.sp-cv-node-err{font-size:9.5px;fill:var(--dsw-alias-state-error-primary,#b91c1c);font-weight:600;}',
+        '.sp-cv-port{fill:var(--dsw-alias-bg-layer-1,#ffffff);stroke:var(--sp-cat,#64748b);stroke-width:1.4;}',
+        '.sp-cv-edge{fill:none;stroke:#94a3b8;stroke-width:1.4;}',
+        '.sp-cv-edge.branch{stroke:#d97706;stroke-width:1.6;stroke-dasharray:5 4;}',
+        '.sp-cv-edge.join{stroke:#7c3aed;stroke-width:1.5;}',
+        '.sp-cv-edge.loop{stroke:#ea580c;stroke-width:1.8;stroke-dasharray:8 4;}',
+        '.sp-cv-edge.selected{stroke:var(--dsw-alias-brand-primary,#2563eb);stroke-width:2.4;stroke-dasharray:none;}',
+        '.sp-cv-edge-hit{fill:none;stroke:transparent;stroke-width:14;pointer-events:stroke;cursor:pointer;}',
+        '.sp-cv-edge-label-bg{fill:var(--dsw-alias-bg-base,#ffffff);stroke:var(--dsw-alias-border-l1,#d1d5db);stroke-width:1;}',
+        '.sp-cv-edge-label{font-size:9.5px;fill:var(--dsw-alias-label-secondary,#475569);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}',
+        '.sp-cv-cat-atom{--sp-cat:#64748b;} .sp-cv-cat-input{--sp-cat:#0284c7;} .sp-cv-cat-output{--sp-cat:#0f766e;} .sp-cv-cat-branch{--sp-cat:#d97706;} .sp-cv-cat-join{--sp-cat:#7c3aed;} .sp-cv-cat-human{--sp-cat:#db2777;} .sp-cv-cat-loop{--sp-cat:#ea580c;}',
+        '.sp-cv-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--sp-cat,#64748b);margin-right:4px;}',
+        '.sp-cv-legend{position:absolute;left:12px;bottom:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;max-width:calc(100% - 260px);padding:5px 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1,#e5e7eb);background:var(--dsw-alias-bg-layer-1,#ffffff);opacity:.94;font-size:11px;color:var(--dsw-alias-label-secondary,#64748b);pointer-events:none;}',
+        '.sp-cv-zoom{position:absolute;right:12px;top:12px;display:flex;gap:4px;align-items:center;padding:4px;border-radius:10px;border:1px solid var(--dsw-alias-border-l1,#e5e7eb);background:var(--dsw-alias-bg-layer-1,#ffffff);box-shadow:0 2px 8px rgba(0,0,0,.12);z-index:2;}',
+        '.sp-cv-zoom .sp-btn{padding:2px 8px;font-size:11px;}',
+        '.sp-cv-zoom-val{font-size:11px;min-width:38px;text-align:center;color:var(--dsw-alias-label-secondary,#64748b);font-variant-numeric:tabular-nums;}',
+        '.sp-cv-hint{font-size:11px;color:var(--dsw-alias-label-secondary,#64748b);margin:0;}',
+        '.sp-cv-chiprow{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}',
+        '.sp-cv-statgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;font-size:12px;}',
+        '.sp-cv-statgrid .cell{border:1px solid var(--dsw-alias-border-l1,#e5e7eb);border-radius:8px;padding:5px 8px;background:var(--dsw-alias-bg-layer-2,#f9fafb);min-width:0;}',
+        '.sp-cv-statgrid .n{font-weight:650;font-size:14px;}',
+        '.sp-cv-statgrid .k{font-size:10.5px;color:var(--dsw-alias-label-secondary,#6b7280);}'
+      ].join('\n');
+
+      function canvasTruncate(text, max) {
+        var s = String(text === undefined || text === null ? '' : text);
+        return s.length > max ? s.slice(0, max - 1) + '…' : s;
+      }
+      function canvasAnchorY(count, index) {
+        if (!count || count <= 1) return 0.5;
+        return 0.26 + 0.48 * (Math.max(0, Math.min(count - 1, index)) / (count - 1));
+      }
+      function canvasAnchorPoint(node, portName, isInput, hintIndex) {
+        var ports = isInput ? node.inputs : node.outputs;
+        var idx = -1;
+        for (var i = 0; i < ports.length; i += 1) { if (ports[i].name === portName) { idx = i; break; } }
+        if (idx < 0 && typeof hintIndex === 'number' && hintIndex >= 0) idx = hintIndex;
+        if (idx < 0) idx = 0;
+        return { x: isInput ? node.x : node.x + node.width, y: node.y + node.height * canvasAnchorY(ports.length, idx) };
+      }
+      function canvasEdgeGeometry(edge, nodeMap) {
+        var from = nodeMap[edge.from.node];
+        var to = nodeMap[edge.to.node];
+        if (!from || !to) return null;
+        var p1 = canvasAnchorPoint(from, edge.from.port, false, edge.fromPortIndex);
+        var p2 = canvasAnchorPoint(to, edge.to.port, true, edge.toPortIndex);
+        var dx = Math.abs(p2.x - p1.x);
+        if (p2.x < p1.x + 24) {
+          var bend = edge.variant === 'loop' ? 58 : 34;
+          var bx1 = p1.x + Math.min(90, dx * 0.5 + 30);
+          var bx2 = p2.x - Math.min(90, dx * 0.5 + 30);
+          return {
+            d: 'M ' + p1.x + ' ' + p1.y + ' C ' + bx1 + ' ' + (p1.y + bend) + ', ' + bx2 + ' ' + (p2.y + bend) + ', ' + p2.x + ' ' + p2.y,
+            labelX: (p1.x + 3 * bx1 + 3 * bx2 + p2.x) / 8,
+            labelY: (p1.y + 3 * (p1.y + bend) + 3 * (p2.y + bend) + p2.y) / 8
+          };
+        }
+        var off = Math.max(30, dx * 0.38);
+        var cx = p1.x + off;
+        var cy = p1.y;
+        var ex = p2.x - off;
+        var ey = p2.y;
+        return {
+          d: 'M ' + p1.x + ' ' + p1.y + ' C ' + cx + ' ' + cy + ', ' + ex + ' ' + ey + ', ' + p2.x + ' ' + p2.y,
+          labelX: (p1.x + 3 * cx + 3 * ex + p2.x) / 8,
+          labelY: (p1.y + 3 * cy + 3 * ey + p2.y) / 8
+        };
+      }
+
+      function SpinnerCanvas() {
+        var templateState = useState('feature-slice');
+        var templateId = templateState[0], setTemplateId = templateState[1];
+        var canvasState = useState(null);
+        var canvas = canvasState[0], setCanvas = canvasState[1];
+        var loadingState = useState(false);
+        var loading = loadingState[0], setLoading = loadingState[1];
+        var errorState = useState(null);
+        var error = errorState[0], setError = errorState[1];
+        var selectionState = useState(null);
+        var selection = selectionState[0], setSelection = selectionState[1];
+        var viewState = useState({ x: 24, y: 24, k: 0.8 });
+        var view = viewState[0], setView = viewState[1];
+        var positionsState = useState({});
+        var positions = positionsState[0], setPositions = positionsState[1];
+        var noteState = useState('');
+        var note = noteState[0], setNote = noteState[1];
+        var panningState = useState(false);
+        var panning = panningState[0], setPanning = panningState[1];
+        var vpRef = useRef(null);
+        var positionsRef = useRef({});
+        var dragRef = useRef(null);
+        var panRef = useRef(null);
+        var requestSeq = useRef(0);
+        var pendingFit = useRef(null);
+
+        function fitCanvas(model, overrides) {
+          var vp = vpRef.current;
+          if (!vp || !model || !model.nodes || model.nodes.length === 0) return;
+          var w = vp.clientWidth || 900;
+          var h = vp.clientHeight || 620;
+          var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+          model.nodes.forEach(function (n) {
+            var p = overrides && overrides[n.id] ? overrides[n.id] : n;
+            minX = Math.min(minX, p.x);
+            minY = Math.min(minY, p.y);
+            maxX = Math.max(maxX, p.x + n.width);
+            maxY = Math.max(maxY, p.y + n.height);
+          });
+          if (!isFinite(minX)) return;
+          var pad = 44;
+          var bw = maxX - minX + pad * 2;
+          var bh = maxY - minY + pad * 2;
+          var k = Math.min(w / bw, h / bh, 1);
+          k = Math.max(0.25, Math.min(2, Math.round(k * 100) / 100));
+          var x = (w - bw * k) / 2 - (minX - pad) * k;
+          var y = (h - bh * k) / 2 - (minY - pad) * k;
+          setView({ x: Math.round(x), y: Math.round(y), k: k });
+        }
+
+        var loadCanvas = useCallback(function (id) {
+          var seq = requestSeq.current + 1;
+          requestSeq.current = seq;
+          setLoading(true);
+          setError(null);
+          setNote('');
+          api(API.canvas, { template: id }).then(function (res) {
+            if (seq !== requestSeq.current) return;
+            positionsRef.current = {};
+            dragRef.current = null;
+            panRef.current = null;
+            setPositions({});
+            setSelection(null);
+            setCanvas(res.canvas);
+            setLoading(false);
+            pendingFit.current = res.canvas;
+          }, function (e) {
+            if (seq !== requestSeq.current) return;
+            setLoading(false);
+            setError(errText(e));
+          });
+        }, []);
+
+        useEffect(function () { loadCanvas(templateId); }, [templateId, loadCanvas]);
+
+        useEffect(function () {
+          if (pendingFit.current && vpRef.current) {
+            var model = pendingFit.current;
+            var timer = setTimeout(function () {
+              pendingFit.current = null;
+              fitCanvas(model, positionsRef.current);
+            }, 30);
+            return function () { clearTimeout(timer); };
+          }
+        }, [canvas]);
+
+        useEffect(function () {
+          var el = vpRef.current;
+          if (!el || !canvas || typeof el.addEventListener !== 'function') return;
+          function onWheel(ev) {
+            ev.preventDefault();
+            var rect = el.getBoundingClientRect();
+            var mx = ev.clientX - rect.left;
+            var my = ev.clientY - rect.top;
+            var factor = Math.exp(-ev.deltaY * 0.0015);
+            setView(function (v) {
+              var k2 = Math.max(0.25, Math.min(2.5, v.k * factor));
+              var wx = (mx - v.x) / v.k;
+              var wy = (my - v.y) / v.k;
+              return { x: mx - wx * k2, y: my - wy * k2, k: k2 };
+            });
+          }
+          el.addEventListener('wheel', onWheel, { passive: false });
+          return function () { el.removeEventListener('wheel', onWheel); };
+        }, [canvas]);
+
+        function zoomBy(factor) {
+          var vp = vpRef.current;
+          var w = vp ? vp.clientWidth : 800;
+          var h = vp ? vp.clientHeight : 600;
+          setView(function (v) {
+            var k = Math.max(0.25, Math.min(2.5, v.k * factor));
+            var wx = (w / 2 - v.x) / v.k;
+            var wy = (h / 2 - v.y) / v.k;
+            return { x: w / 2 - wx * k, y: h / 2 - wy * k, k: k };
+          });
+        }
+        function doFit() { if (canvas) fitCanvas(canvas, positions); }
+
+        function allPositions() {
+          var out = {};
+          if (!canvas) return out;
+          canvas.nodes.forEach(function (n) {
+            var p = positionsRef.current[n.id];
+            out[n.id] = p ? { x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 } : { x: n.x, y: n.y };
+          });
+          return out;
+        }
+        function saveLayout() {
+          if (!canvas) return;
+          api(API.canvasLayout, { template: templateId, positions: allPositions() }).then(function () {
+            setNote('布局已保存（仅坐标，不改 IR）');
+          }, function (e) {
+            setNote('布局保存失败：' + errText(e));
+          });
+        }
+        function resetLayout() {
+          api(API.canvasLayout, { template: templateId, clear: true }).then(function () {
+            loadCanvas(templateId);
+            setNote('已重排：恢复自动分层');
+          }, function (e) {
+            setNote('重排失败：' + errText(e));
+          });
+        }
+
+        function onSvgPointerDown(ev) {
+          if (ev.button !== 0) return;
+          try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+          panRef.current = { sx: ev.clientX, sy: ev.clientY, vx: view.x, vy: view.y };
+          setPanning(true);
+          setSelection(null);
+        }
+        function onSvgPointerMove(ev) {
+          var p = panRef.current;
+          if (!p) return;
+          setView(function (v) { return { x: p.vx + (ev.clientX - p.sx), y: p.vy + (ev.clientY - p.sy), k: v.k }; });
+        }
+        function endPan() {
+          if (!panRef.current) return;
+          panRef.current = null;
+          setPanning(false);
+        }
+        function nodeDown(ev, node) {
+          if (ev.button !== 0) return;
+          ev.stopPropagation();
+          try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+          var cur = positionsRef.current[node.id] || { x: node.x, y: node.y };
+          dragRef.current = { id: node.id, sx: ev.clientX, sy: ev.clientY, ox: cur.x, oy: cur.y, moved: false };
+          setSelection({ type: 'node', id: node.id });
+        }
+        function nodeMove(ev, node) {
+          var d = dragRef.current;
+          if (!d || d.id !== node.id) return;
+          if (Math.abs(ev.clientX - d.sx) + Math.abs(ev.clientY - d.sy) > 3) d.moved = true;
+          var dx = (ev.clientX - d.sx) / view.k;
+          var dy = (ev.clientY - d.sy) / view.k;
+          var next = Object.assign({}, positionsRef.current);
+          next[node.id] = { x: d.ox + dx, y: d.oy + dy };
+          positionsRef.current = next;
+          setPositions(next);
+        }
+        function nodeUp(ev, node) {
+          var d = dragRef.current;
+          if (!d || d.id !== node.id) return;
+          dragRef.current = null;
+          if (d.moved) saveLayout();
+        }
+
+        function rawBlock(obj) {
+          return h('details', { className: 'sp-details sp-cv-raw' },
+            h('summary', null, '原始 JSON（只读）'),
+            h('pre', { className: 'sp-code' }, JSON.stringify(obj, null, 2))
+          );
+        }
+        function portCols(node) {
+          function col(title, ports, prefix) {
+            return h('div', { className: 'sp-cv-port-col', key: prefix },
+              h('div', { className: 'hd' }, title + ' ' + ports.length),
+              ports.length > 0 ? ports.map(function (p) {
+                return h('div', { key: prefix + p.name, className: 'it', title: p.name + ': ' + p.type + (p.required ? '（必填）' : '') }, (p.required ? '* ' : '') + p.name + ' : ' + p.type);
+              }) : h('div', { className: 'sp-small' }, '无')
+            );
+          }
+          return h('div', { className: 'sp-cv-ports' }, col('输入', node.inputs, 'in-'), col('输出', node.outputs, 'out-'));
+        }
+        function errorRow(e, warn) {
+          var clickable = !!e.nodeId;
+          var props = { key: (warn ? 'w-' : 'e-') + e.code + '-' + e.path, className: 'sp-cv-errline' + (warn ? ' warn' : ''), title: e.path || '' };
+          if (clickable) { props.type = 'button'; props.onClick = function () { setSelection({ type: 'node', id: e.nodeId }); }; }
+          return h(clickable ? 'button' : 'div', props,
+            h('span', null, warn ? '△' : '⚠'),
+            h('span', null, e.code + (e.nodeId ? ' · ' + e.nodeId : '') + (e.path ? ' [' + e.path + ']' : '') + '：' + e.message)
+          );
+        }
+        function nodeInspector(node) {
+          var errs = (canvas ? canvas.validation.errors : []).filter(function (e) { return e.nodeId === node.id; });
+          var warns = (canvas ? canvas.validation.warnings : []).filter(function (w) { return w.nodeId === node.id; });
+          var kv = [];
+          kv.push(h('dt', { key: 'dt-kind' }, 'kind'), h('dd', { key: 'dd-kind' }, node.kind + (node.impl ? ' · ' + node.impl : '')));
+          kv.push(h('dt', { key: 'dt-layer' }, '层 / 坐标'), h('dd', { key: 'dd-layer' }, 'L' + node.layer + ' · ' + Math.round(node.x) + ', ' + Math.round(node.y)));
+          kv.push(h('dt', { key: 'dt-role' }, '角色 / 裁判'), h('dd', { key: 'dd-role' }, (node.roleName || node.role || '—') + (node.isJudge ? ' · ★ judge' : '')));
+          if (node.join) kv.push(h('dt', { key: 'dt-join' }, 'join'), h('dd', { key: 'dd-join' }, JSON.stringify(node.join)));
+          if (node.onError) kv.push(h('dt', { key: 'dt-onerr' }, 'onError'), h('dd', { key: 'dd-onerr' }, JSON.stringify(node.onError)));
+          if (node.bounds) kv.push(h('dt', { key: 'dt-bounds' }, 'bounds'), h('dd', { key: 'dd-bounds' }, JSON.stringify(node.bounds)));
+          if (node.isolation) kv.push(h('dt', { key: 'dt-isolation' }, 'isolation'), h('dd', { key: 'dd-isolation' }, JSON.stringify(node.isolation)));
+          return h('div', null,
+            h('h3', { className: 'sp-cv-ins-title' }, node.label, h('span', { className: 'sp-pill' }, CANVAS_CAT_LABEL[node.category] || node.category)),
+            h('div', { className: 'sp-cv-chiprow' },
+              h('span', { className: 'sp-pill accent' }, node.id),
+              node.roleName ? h('span', { className: 'sp-pill' }, '角色 ' + node.roleName) : null,
+              node.isJudge ? h('span', { className: 'sp-pill' }, '★ judge') : null,
+              node.isOutput ? h('span', { className: 'sp-pill ok' }, '输出节点') : null,
+              node.hasOutputMapping ? h('span', { className: 'sp-pill' }, 'outputMapping') : null
+            ),
+            node.intent && node.intent.goal ? h('div', null,
+              h('div', { className: 'sp-cv-sec' }, '意图'),
+              h('div', { className: 'sp-pre' }, node.intent.goal)
+            ) : null,
+            node.intent && node.intent.acceptance ? h('div', null,
+              h('div', { className: 'sp-cv-sec' }, '验收'),
+              h('div', { className: 'sp-pre sp-small' }, Array.isArray(node.intent.acceptance) ? node.intent.acceptance.join('\n') : String(node.intent.acceptance))
+            ) : null,
+            h('div', { className: 'sp-cv-sec' }, '节点字段'),
+            h('dl', { className: 'sp-cv-kv' }, kv),
+            h('div', { className: 'sp-cv-sec' }, '端口（Schema）'),
+            portCols(node),
+            node.cases && node.cases.length ? h('div', null,
+              h('div', { className: 'sp-cv-sec' }, '分支条件'),
+              node.cases.map(function (c, i) {
+                return h('div', { key: 'case-' + i, className: 'sp-small sp-mono' }, String(c.port) + ' ← ' + String(c.condition) + (node.elsePort === c.port ? '  (else)' : ''));
+              })
+            ) : null,
+            errs.length > 0 || warns.length > 0 ? h('div', null,
+              h('div', { className: 'sp-cv-sec' }, '校验定位 · 本节点'),
+              errs.map(function (e) { return errorRow(e, false); }),
+              warns.map(function (w) { return errorRow(w, true); })
+            ) : null,
+            rawBlock(node.raw)
+          );
+        }
+        function edgeInspector(edge) {
+          return h('div', null,
+            h('h3', { className: 'sp-cv-ins-title' }, '边 ', h('span', { className: 'sp-pill accent' }, edge.id), h('span', { className: 'sp-pill' }, edge.variant)),
+            h('dl', { className: 'sp-cv-kv' },
+              h('dt', null, 'from'), h('dd', { className: 'sp-mono' }, edge.from.node + '.' + edge.from.port),
+              h('dt', null, 'to'), h('dd', { className: 'sp-mono' }, edge.to.node + '.' + edge.to.port),
+              h('dt', null, 'kind'), h('dd', null, edge.kind),
+              edge.condition !== null ? h('dt', null, 'condition') : null,
+              edge.condition !== null ? h('dd', { className: 'sp-mono' }, edge.condition) : null,
+              h('dt', null, 'label'), h('dd', null, edge.label || '—')
+            ),
+            h('p', { className: 'sp-cv-hint' }, edge.variant === 'branch' ? '分支边：来自分支节点的控制输出，按条件选择走哪条边。' : edge.variant === 'loop' ? '循环回边：回到 loop 控制器，受终止条件 / 最大迭代 / 预算约束。' : edge.variant === 'join' ? '汇合入边：进入 join 节点，按 join.strategy 与 outputMapping 汇总。' : '数据边：上游输出端口 → 下游输入端口。'),
+            rawBlock(edge.raw)
+          );
+        }
+        function overviewInspector(c) {
+          var stats = c.stats;
+          return h('div', null,
+            h('h3', { className: 'sp-cv-ins-title' }, c.template.name, h('span', { className: 'sp-pill ' + (c.validation.ok ? 'ok' : 'err') }, c.validation.ok ? '校验通过' : '校验失败')),
+            h('div', { className: 'sp-sub' }, c.template.description || '未提供描述'),
+            h('div', { className: 'sp-cv-chiprow' },
+              c.template.tags.map(function (t) { return h('span', { key: t, className: 'sp-pill' }, '#' + t); })
+            ),
+            h('div', { className: 'sp-cv-statgrid' },
+              h('div', { className: 'cell' }, h('div', { className: 'n' }, String(stats.nodes)), h('div', { className: 'k' }, '节点')),
+              h('div', { className: 'cell' }, h('div', { className: 'n' }, String(stats.edges)), h('div', { className: 'k' }, '边')),
+              h('div', { className: 'cell' }, h('div', { className: 'n' }, String(stats.layers)), h('div', { className: 'k' }, '层（含回边）')),
+              h('div', { className: 'cell' }, h('div', { className: 'n' }, stats.branches + ' / ' + stats.joins + ' / ' + stats.humanGates), h('div', { className: 'k' }, '分支 / 汇合 / 人工'))
+            ),
+            h('p', { className: 'sp-cv-hint' }, '点击节点或边查看详情。滚轮缩放；拖动空白平移；拖节点调整布局（坐标存到插件存储，不改 IR / 契约哈希）。'),
+            c.validation.errors.length > 0 || c.validation.warnings.length > 0 ? h('div', null,
+              h('div', { className: 'sp-cv-sec' }, '校验诊断（点击定位到节点）'),
+              c.validation.errors.map(function (e) { return errorRow(e, false); }),
+              c.validation.warnings.map(function (w) { return errorRow(w, true); })
+            ) : h('div', null, h('div', { className: 'sp-cv-sec' }, '校验诊断'), h('div', { className: 'sp-small' }, 'validateIR：无错误、无警告。')),
+            c.org ? h('div', null,
+              h('div', { className: 'sp-cv-sec' }, 'org · ' + (c.org.pattern || '未命名模式')),
+              h('div', { className: 'sp-small' }, c.org.roles.map(function (r) { return r.name + '(' + r.id + ')'; }).join('、')),
+              c.org.judge ? h('div', { className: 'sp-small' }, '裁判：' + String(c.org.judge.roleId) + ' · onlyRead=' + String(c.org.judge.onlyRead)) : null,
+              c.org.rework ? h('div', { className: 'sp-small' }, '返工上限：' + String(c.org.rework.maxTimes) + ' · backTo=' + String(c.org.rework.backTo)) : null
+            ) : h('div', null, h('div', { className: 'sp-cv-sec' }, 'org 层'), h('div', { className: 'sp-small' }, '此 IR 未声明 org（可在设置页「组织模式」查看五种模式说明）。')),
+            c.loops.length > 0 ? h('div', null,
+              h('div', { className: 'sp-cv-sec' }, '循环'),
+              c.loops.map(function (l) {
+                return h('div', { key: l.controller + '-' + (l.id || ''), className: 'sp-small' },
+                  (l.id || l.controller) + ' · ' + (l.termination && l.termination.expression ? l.termination.expression : '无终止表达式') + ' · max ' + String(l.maxIterations ?? '—')
+                );
+              })
+            ) : null,
+            h('div', { className: 'sp-cv-sec' }, '契约'),
+            h('dl', { className: 'sp-cv-kv' },
+              h('dt', null, 'contractHash'), h('dd', { className: 'sp-mono', style: { wordBreak: 'break-all' } }, c.contractHash || '—'),
+              h('dt', null, 'irDigest'), h('dd', { className: 'sp-mono', style: { wordBreak: 'break-all' } }, c.irDigest || '—'),
+              h('dt', null, 'manifest'), h('dd', null, String(c.template.manifestId || '—') + ' · v' + String(c.template.version || '—') + ' · ' + String(c.template.layer || '—'))
+            )
+          );
+        }
+
+        var style = h('style', { key: 'sp-cv-style' }, CSS + '\n' + CANVAS_CSS);
+        var header = h('div', { className: 'sp-cv-header' },
+          h('h2', { className: 'sp-cv-title' }, 'dsh-spinner 编排画布', h('span', { className: 'sp-pill' }, '只读')),
+          h('select', {
+            className: 'sp-select sp-cv-select', 'aria-label': '选择 IR 模板', value: templateId, disabled: loading,
+            onChange: function (ev) { setTemplateId(ev.target.value); }
+          }, CANVAS_TEMPLATE_OPTIONS.map(function (o) { return h('option', { key: o[0], value: o[0] }, o[1] + '（' + o[0] + '）'); })),
+          canvas ? h('span', { className: 'sp-pill ' + (canvas.validation.ok ? 'ok' : 'err') }, canvas.validation.ok ? '校验通过' : '校验失败 · ' + canvas.validation.errors.length) : null,
+          canvas ? h('span', { className: 'sp-pill' }, canvas.stats.nodes + ' 节点 · ' + canvas.stats.edges + ' 边') : null,
+          canvas ? h('span', { className: 'sp-small sp-mono', title: canvas.contractHash || '' }, fmtHash(canvas.contractHash)) : null,
+          h('span', { className: 'sp-cv-spacer' }),
+          note ? h('span', { className: 'sp-small' }, note) : null,
+          h('button', { type: 'button', className: 'sp-btn', disabled: loading, onClick: function () { loadCanvas(templateId); } }, loading ? '加载中…' : '刷新')
+        );
+
+        var nodesView = [];
+        var nodeMap = {};
+        var edgesView = [];
+        var edgeLabels = [];
+        if (canvas) {
+          nodesView = canvas.nodes.map(function (n) { return positions[n.id] ? Object.assign({}, n, positions[n.id]) : n; });
+          nodesView.forEach(function (n) { nodeMap[n.id] = n; });
+          edgesView = canvas.edges.map(function (edge) {
+            var geo = canvasEdgeGeometry(edge, nodeMap);
+            if (!geo) return null;
+            var active = selection && selection.type === 'edge' && selection.id === edge.id;
+            var labelNode = null;
+            if ((edge.variant === 'branch' || edge.variant === 'loop') && edge.label) {
+              var txt = canvasTruncate(edge.label, 30);
+              var lw = Math.max(24, txt.length * 6.1 + 12);
+              labelNode = h('g', { key: 'lab', pointerEvents: 'none' },
+                h('rect', { x: geo.labelX - lw / 2, y: geo.labelY - 8, width: lw, height: 16, rx: 4, className: 'sp-cv-edge-label-bg' }),
+                h('text', { x: geo.labelX, y: geo.labelY + 3.2, textAnchor: 'middle', className: 'sp-cv-edge-label' }, txt)
+              );
+            }
+            if (labelNode) edgeLabels.push(labelNode);
+            return h('g', { key: edge.id },
+              h('path', { className: 'sp-cv-edge-hit', d: geo.d, onPointerDown: function (ev) { ev.stopPropagation(); }, onClick: function (ev) { ev.stopPropagation(); setSelection({ type: 'edge', id: edge.id }); } }),
+              h('path', { className: 'sp-cv-edge ' + edge.variant + (active ? ' selected' : ''), d: geo.d, markerEnd: 'url(#sp-arrow-' + edge.variant + ')' })
+            );
+          });
+        }
+        var nodesEls = nodesView.map(function (node) {
+          var selected = selection && selection.type === 'node' && selection.id === node.id;
+          var cls = 'sp-cv-node sp-cv-cat-' + node.category + (selected ? ' selected' : '') + (node.errorCount > 0 ? ' has-error' : '');
+          var badgeText = node.badges && node.badges.length
+            ? node.badges.map(function (b) { return b.id === 'judge' ? '★ judge' : (b.id === 'loop' ? '↺ ' + b.label : b.label); }).join(' · ')
+            : (node.inputs.length + ' in · ' + node.outputs.length + ' out');
+          var dots = [];
+          node.inputs.forEach(function (p, i) { dots.push(h('circle', { key: 'pin-' + p.name, cx: 0, cy: canvasAnchorY(node.inputs.length, i) * node.height, r: 2.6, className: 'sp-cv-port' })); });
+          node.outputs.forEach(function (p, i) { dots.push(h('circle', { key: 'pout-' + p.name, cx: node.width, cy: canvasAnchorY(node.outputs.length, i) * node.height, r: 2.6, className: 'sp-cv-port' })); });
+          return h('g', {
+            key: node.id, className: cls, transform: 'translate(' + node.x + ' ' + node.y + ')',
+            onPointerDown: function (ev) { nodeDown(ev, node); },
+            onPointerMove: function (ev) { nodeMove(ev, node); },
+            onPointerUp: function (ev) { nodeUp(ev, node); },
+            onPointerCancel: function (ev) { nodeUp(ev, node); },
+            onClick: function (ev) { ev.stopPropagation(); setSelection({ type: 'node', id: node.id }); }
+          },
+            h('title', null, node.id + ' · ' + node.label + (node.intent && node.intent.goal ? '\n' + node.intent.goal : '')),
+            h('rect', { className: 'sp-cv-node-bg', x: 0, y: 0, width: node.width, height: node.height, rx: 10 }),
+            h('rect', { x: 0, y: 0, width: 5, height: node.height, rx: 2.5, fill: 'var(--sp-cat)' }),
+            h('text', { x: 14, y: 22, className: 'sp-cv-node-title' }, canvasTruncate(node.label, 13)),
+            h('text', { x: 14, y: 38, className: 'sp-cv-node-sub' }, canvasTruncate(node.id, 26)),
+            h('text', { x: 14, y: 56, className: 'sp-cv-node-badge' }, canvasTruncate(badgeText, 28)),
+            node.errorCount > 0 ? h('text', { x: 14, y: 73, className: 'sp-cv-node-err' }, '⚠ ' + node.errorCount + ' 个校验问题') : null,
+            dots
+          );
+        });
+
+        var svg = null;
+        if (canvas) {
+          svg = h('svg', {
+            className: 'sp-cv-svg', role: 'img', 'aria-label': 'dsh-spinner 只读编排画布 ' + canvas.template.name,
+            onPointerDown: onSvgPointerDown, onPointerMove: onSvgPointerMove, onPointerUp: endPan, onPointerCancel: endPan
+          },
+            h('defs', null, Object.keys(CANVAS_EDGE_COLORS).map(function (v) {
+              return h('marker', { key: v, id: 'sp-arrow-' + v, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+                h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: CANVAS_EDGE_COLORS[v] })
+              );
+            })),
+            h('g', { transform: 'translate(' + view.x + ' ' + view.y + ') scale(' + view.k + ')' },
+              h('g', { className: 'sp-cv-edges' }, edgesView),
+              h('g', { className: 'sp-cv-nodes' }, nodesEls),
+              h('g', { className: 'sp-cv-edge-labels', pointerEvents: 'none' }, edgeLabels)
+            )
+          );
+        }
+
+        var selNode = selection && selection.type === 'node' && nodeMap[selection.id] ? nodeMap[selection.id] : null;
+        var selEdge = selection && selection.type === 'edge' && canvas ? canvas.edges.filter(function (e) { return e.id === selection.id; })[0] || null : null;
+        var inspector = null;
+        if (canvas) {
+          if (selNode) inspector = nodeInspector(selNode);
+          else if (selEdge) inspector = edgeInspector(selEdge);
+          else inspector = overviewInspector(canvas);
+        }
+
+        var legend = canvas ? h('div', { className: 'sp-cv-legend' },
+          CANVAS_CAT_ORDER.map(function (c) {
+            return h('span', { key: c, className: 'sp-cv-cat-' + c }, h('span', { className: 'sp-cv-dot' }), CANVAS_CAT_LABEL[c]);
+          })
+        ) : null;
+        var zoomBox = canvas ? h('div', { className: 'sp-cv-zoom' },
+          h('button', { type: 'button', className: 'sp-btn', title: '缩小', onClick: function () { zoomBy(1 / 1.2); } }, '−'),
+          h('span', { className: 'sp-cv-zoom-val' }, Math.round(view.k * 100) + '%'),
+          h('button', { type: 'button', className: 'sp-btn', title: '放大', onClick: function () { zoomBy(1.2); } }, '+'),
+          h('button', { type: 'button', className: 'sp-btn', title: '适应视图', onClick: doFit }, '适应'),
+          h('button', { type: 'button', className: 'sp-btn', title: '恢复 100%', onClick: function () { setView({ x: 24, y: 24, k: 1 }); } }, '100%'),
+          h('button', { type: 'button', className: 'sp-btn', title: '清除保存的布局并回到自动分层', onClick: resetLayout }, '重排')
+        ) : null;
+
+        return h('div', { className: 'sp-cv-root' },
+          style,
+          header,
+          h('div', { className: 'sp-cv-body' },
+            h('div', { ref: vpRef, className: 'sp-cv-viewport' + (panning ? ' panning' : '') },
+              !canvas && !error ? h('div', { className: 'sp-cv-center' }, h('div', { className: 'sp-small' }, loading ? '正在加载只读画布…' : '选择模板开始查看')) : null,
+              error ? h('div', { className: 'sp-cv-center' },
+                h('div', { className: 'sp-msg err' }, '加载画布失败：' + error),
+                h('button', { type: 'button', className: 'sp-btn', onClick: function () { loadCanvas(templateId); } }, '重试')
+              ) : null,
+              svg,
+              legend,
+              zoomBox
+            ),
+            inspector ? h('aside', { className: 'sp-cv-inspector' }, inspector) : null
+          )
+        );
+      }
+
       return {
         inject: ['slots'],
         apply: function (ctx) {
@@ -698,6 +1264,12 @@
               return slots.register(
                 { name: 'settings.section', id: 'spinner-settings', order: 27, label: 'dsh-spinner' },
                 SpinnerSettings
+              );
+            });
+            slots.inject('conversation.view', function () {
+              return slots.register(
+                { name: 'conversation.view', id: 'spinner-canvas', order: 25, label: function () { return '画布'; } },
+                SpinnerCanvas
               );
             });
           } catch (error) {

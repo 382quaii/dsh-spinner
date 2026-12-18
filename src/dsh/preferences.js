@@ -117,3 +117,79 @@ export function writePreferences(file, preferences) {
   }
   return normalized;
 }
+
+// ---------------------------------------------------------------------------
+// P5：画布布局（只存节点的屏幕坐标，是视图状态，不是 IR 内容；不参与契约哈希）。
+// 文件：<DSH_HOME 或 ~/.dsh>/storages/dsh-spinner/canvas-layouts.json
+// ---------------------------------------------------------------------------
+
+export function canvasLayoutsFile(env = process.env) {
+  return path.join(path.dirname(preferencesFile(env)), "canvas-layouts.json");
+}
+
+/** 清理并限制坐标：只留有限数字，限制在 ±1e6 内，防止超大 SVG 坐标。 */
+export function sanitizeLayoutPositions(positions) {
+  const out = {};
+  if (!isPlainObject(positions)) return out;
+  let count = 0;
+  for (const [id, pos] of Object.entries(positions)) {
+    if (count >= 500) break;
+    if (typeof id !== "string" || !id || id.length > 200 || !isPlainObject(pos)) continue;
+    const x = typeof pos.x === "number" && Number.isFinite(pos.x) ? Math.max(-1e6, Math.min(1e6, pos.x)) : null;
+    const y = typeof pos.y === "number" && Number.isFinite(pos.y) ? Math.max(-1e6, Math.min(1e6, pos.y)) : null;
+    if (x === null || y === null) continue;
+    out[id] = { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 };
+    count += 1;
+  }
+  return out;
+}
+
+/** 读取画布布局：{layouts:{templateId:{nodeId:{x,y}}}, exists, error}；损坏回退空对象。 */
+export function readCanvasLayouts(file) {
+  if (typeof file !== "string" || !file) return { layouts: {}, exists: false, error: null };
+  let text;
+  try {
+    if (!fs.existsSync(file)) return { layouts: {}, exists: false, error: null };
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return { layouts: {}, exists: false, error: `读取画布布局失败：${e?.message ?? e}` };
+  }
+  try {
+    const raw = JSON.parse(text.replace(/^\uFEFF/, ""));
+    const layouts = {};
+    if (isPlainObject(raw?.layouts)) {
+      for (const [templateId, positions] of Object.entries(raw.layouts)) {
+        if (typeof templateId !== "string" || !/^[A-Za-z0-9._-]{1,100}$/.test(templateId)) continue;
+        const clean = sanitizeLayoutPositions(positions);
+        if (Object.keys(clean).length > 0) layouts[templateId] = clean;
+      }
+    }
+    return { layouts, exists: true, error: null };
+  } catch (e) {
+    return { layouts: {}, exists: true, error: `画布布局文件已损坏，已忽略：${e?.message ?? e}` };
+  }
+}
+
+/** 原子写布局文件：{version:1, layouts:{...}}。返回写入的 layouts。 */
+export function writeCanvasLayouts(file, layouts) {
+  if (typeof file !== "string" || !file) throw new Error("writeCanvasLayouts: 缺少目标文件路径");
+  const clean = {};
+  if (isPlainObject(layouts)) {
+    for (const [templateId, positions] of Object.entries(layouts)) {
+      if (typeof templateId !== "string" || !/^[A-Za-z0-9._-]{1,100}$/.test(templateId)) continue;
+      const p = sanitizeLayoutPositions(positions);
+      if (Object.keys(p).length > 0) clean[templateId] = p;
+    }
+  }
+  const payload = { version: 1, layouts: clean };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  try {
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    throw e;
+  }
+  return clean;
+}
