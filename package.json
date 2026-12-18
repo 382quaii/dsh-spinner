@@ -1,7 +1,7 @@
 {
   "name": "dsh-spinner",
-  "version": "0.8.0",
-  "description": "dsh-spinner：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 八方言编译器与自定义方言加载 / 投影 / 启动模板 + DSH Host 薄封装 + forge-runtime（调度器 / runState / auto-wire / subagent、human_gate、tool、http 适配器 / 单环 / join outputMapping）+ P3c/P3d org 层（flat / phased / pair / editor-review / council、council-v1 权重与计票、裁判独立、返工升级、干预审计）",
+  "version": "0.9.0",
+  "description": "dsh-spinner：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 八方言编译器与自定义方言加载 / 投影 / 启动模板 + DSH Host 薄封装 + forge-runtime（调度器 / runState / auto-wire / subagent、human_gate、tool、http 适配器 / 单环 / join outputMapping）+ P3c/P3d org 层（五模式、council-v1 权重与计票、裁判独立、返工升级、干预审计）+ P4 设置页 UI（概览 / 工作台预览 / 偏好 / 方言 / 模板 / 组织模式）",
   "repository": {
     "type": "git",
     "url": "https://github.com/382quaii/dsh-spinner.git"
@@ -41,12 +41,14 @@
     "./org/council": "./packages/forge-org/council.js",
     "./templates/*": "./templates/*",
     "./plugin": "./src/dsh/plugin.js",
+    "./client": "./ui/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
     "src/**/*.js",
+    "ui/client.js",
     "packages/**/*.js",
     "packages/**/*.json",
     "templates/*.json",
@@ -59,11 +61,15 @@
     "P3a-completion-report.md",
     "P3b-completion-report.md",
     "P3c-completion-report.md",
-    "P3d-completion-report.md"
+    "P3d-completion-report.md",
+    "P4-completion-report.md"
   ],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
     }
   },
   "bin": {
@@ -73,7 +79,7 @@
   },
   "scripts": {
     "test": "node --test",
-    "check": "node --check index.js && node --check src/dsh/plugin.js",
+    "check": "node --check index.js && node --check src/dsh/plugin.js && node --check src/dsh/ui.js && node --check src/dsh/preferences.js && node --check ui/client.js",
     "validate": "node packages/forge-cli/bin/forge-validate.js",
     "compile": "node packages/forge-cli/bin/forge-compile.js",
     "project": "node packages/forge-cli/bin/forge-project.js"

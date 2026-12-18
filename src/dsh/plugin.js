@@ -11,6 +11,7 @@ import { compile, compileAll } from "../../packages/forge-authoring/compiler.js"
 import { projectForm, projectTextDag, toMermaid, irDigest } from "../../packages/forge-authoring/projection.js";
 import { contractHash } from "../../packages/forge-authoring/contract.js";
 import { BUILTIN_DIALECT_IDS } from "../../packages/forge-authoring/dialects/index.js";
+import { registerSpinnerRoutes } from "./ui.js";
 
 const PLUGIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PACKAGE_JSON = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, "package.json"), "utf8"));
@@ -275,15 +276,15 @@ export function createToolDefinitions(rawConfig = {}) {
     ),
     makeTool(
       "spinner_compile",
-      "Compile a dsh-spinner IR into dialect prompt artifact(s): deepseek, claude or gpt. " +
+      "Compile a dsh-spinner IR into dialect prompt artifact(s): deepseek, claude, gpt, gemini, kimi, qwen, grok or generic. " +
         "The pipeline is validateIR -> sanitize intents (role-play / model names / vendor tricks / dialect markers removed) -> inject canonical contract core -> data-driven dialect render -> checks -> seal. " +
         "Deterministic, offline, no model call, no files written. Provide exactly one source: ir | file | template. " +
-        "Options: dialect (omit = all three built-ins; or one of deepseek / claude / gpt), gate=true to require validateTemplate first, strict=true to make negative-instruction over-limit an error, now (ISO timestamp; default current time) for reproducible generatedAt. " +
+        "Options: dialect (omit = all eight built-ins; or one of deepseek / claude / gpt / gemini / kimi / qwen / grok / generic), gate=true to require validateTemplate first, strict=true to make negative-instruction over-limit an error, now (ISO timestamp; default current time) for reproducible generatedAt. " +
         'Returns {ok, source, contractHash, errors[], warnings[], artifacts[]}. Each artifact has {dialect:{id,...}, targetModel, contractHash, contractSnapshot, canonicalContract, prompt, promptDigest, tokenEstimate, nodes[{id,kind,label,prompt,tokenEstimate,promptDigest}], generatedAt}. ' +
         "The contract portion is identical across dialects; only the prompt shell differs.",
       {
         ...sourceParameters(),
-        dialect: { type: "string", enum: [...BUILTIN_DIALECT_IDS], description: "Compile to this dialect only. Omit to compile all three built-ins (deepseek, claude, gpt)." },
+        dialect: { type: "string", enum: [...BUILTIN_DIALECT_IDS], description: "Compile to this dialect only. Omit to compile all eight built-ins (deepseek, claude, gpt, gemini, kimi, qwen, grok, generic)." },
         gate: { type: "boolean", description: "true = run validateTemplate first and refuse to compile if the template gate fails. Default false." },
         strict: { type: "boolean", description: "true = negative-instruction over-limit is an error instead of a warning. Default false." },
         now: { type: "string", description: "Optional ISO timestamp used as generatedAt (for byte-identical reproducible output). Defaults to the current time." }
@@ -345,6 +346,26 @@ export function apply(ctx, rawConfig = {}) {
     ctx.effect(() => register());
   } else {
     return register();
+  }
+  // P4：设置页的同源 API（挂到 DSH 既有 webServer；不可用只告警，不影响工具注册）。
+  const wireUi = (scope) => {
+    try {
+      const routes = registerSpinnerRoutes(scope, { templatesDir: config.templatesDir });
+      if (!routes.registered) {
+        try { ctx?.logger?.warn?.(`dsh-spinner: UI routes unavailable (${routes.reason})`); } catch { /* ignore */ }
+        return;
+      }
+      try { scope?.effect?.(() => routes.dispose, "dsh-spinner: ui routes"); } catch { /* ignore */ }
+      try { ctx?.logger?.info?.(`dsh-spinner: UI API registered (${routes.paths.join(", ")})`); } catch { /* ignore */ }
+    } catch (e) {
+      try { ctx?.logger?.warn?.(`dsh-spinner: UI routes failed: ${e?.message ?? e}`); } catch { /* ignore */ }
+    }
+  };
+  try {
+    if (typeof ctx?.inject === "function") ctx.inject(["webServer"], wireUi);
+    else if (ctx?.get?.("webServer")) wireUi(ctx);
+  } catch (e) {
+    try { ctx?.logger?.warn?.(`dsh-spinner: UI inject failed: ${e?.message ?? e}`); } catch { /* ignore */ }
   }
   return undefined;
 }

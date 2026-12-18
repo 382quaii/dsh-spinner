@@ -1,0 +1,363 @@
+// dsh-spinner 设置页的 Host 侧（P4）：只读概览 / 预览投影与编译 / 读写 UI 偏好。
+// 路由挂在 DSH 已有 webServer 上（同源 /api/spinner/*），不另起服务器；不读用户项目文件、不联网、不调模型。
+// 参考 dsh-context 的「设置页」做法：偏好只存插件自己的存储；页面通过同源 API 读写。
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { validateIR } from "../../packages/core-contracts/validate.js";
+import { validateTemplate } from "../../packages/forge-authoring/validate-template.js";
+import { compileAll } from "../../packages/forge-authoring/compiler.js";
+import { projectForm, projectTextDag, toMermaid, irDigest } from "../../packages/forge-authoring/projection.js";
+import { contractHash } from "../../packages/forge-authoring/contract.js";
+import { BUILTIN_DIALECT_IDS, loadDialects } from "../../packages/forge-authoring/dialects/index.js";
+import { loadCustomDialects, defaultCustomDialectDir } from "../../packages/forge-authoring/dialect-loader.js";
+import { ORG_PATTERNS } from "../../packages/forge-org/index.js";
+import {
+  STARTER_TEMPLATE_IDS,
+  DEFAULT_PREFERENCES,
+  defaultPreferences,
+  validatePreferencesPatch,
+  readPreferences,
+  writePreferences,
+  preferencesFile
+} from "./preferences.js";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PACKAGE_DIR = path.resolve(HERE, "..", "..");
+const PACKAGE_JSON = JSON.parse(fs.readFileSync(path.join(PACKAGE_DIR, "package.json"), "utf8"));
+export const DEFAULT_TEMPLATES_DIR = path.join(PACKAGE_DIR, "templates");
+export const SPINNER_TOOL_NAMES = Object.freeze(["spinner_validate", "spinner_compile", "spinner_project"]);
+
+export const SPINNER_API = Object.freeze({
+  overview: "/api/spinner/overview",
+  preferences: "/api/spinner/preferences",
+  preview: "/api/spinner/preview"
+});
+
+/** 五种 org 模式的说明元数据（展示用；真实构造在 forge-org/patterns.js）。 */
+export const ORG_PATTERN_INFO = Object.freeze({
+  flat: { label: "扁平协作", fit: "简单并行任务", structure: "无汇报线，扇出后直接汇总", roles: ["main"], phases: [], judge: null, rework: { maxTimes: 2, backTo: "main" } },
+  phased: { label: "阶段制", fit: "研究 / 证明 / 复杂修复", structure: "探索 → 构建 → 独立裁判 → 超限返工升级", roles: ["lead", "explorer", "builder", "judge"], phases: ["explore", "build", "judge"], judge: "judge", rework: { maxTimes: 2, backTo: "build" } },
+  pair: { label: "结对互检", fit: "高风险小任务", structure: "主执行 + 独立审阅（只读裁判）互检", roles: ["main", "reviewer"], phases: ["work"], judge: "reviewer", rework: { maxTimes: 2, backTo: "main" } },
+  "editor-review": { label: "编辑审阅", fit: "内容 / 文档 / 代码评审", structure: "生产者 → 独立编辑审阅 → 签发人签署", roles: ["producer", "editor", "signer"], phases: ["draft", "edit", "signoff"], judge: "editor", rework: { maxTimes: 2, backTo: "draft" } },
+  council: { label: "议事会", fit: "选项选择 / 事实核查 / 评审", structure: "N 个独立成员投票 → council-v1 加权计票；平票交 human_gate", roles: ["chair", "member_1..N"], phases: ["vote"], judge: "chair", rework: { maxTimes: 2, backTo: "vote" } }
+});
+
+export const SPINNER_CAPABILITIES = Object.freeze([
+  { id: "p0", title: "IR 契约与静态校验", detail: "validateIR：schema / 端口 / 边界 / 循环 / join / 死锁 / 预算 / 绑定 / 深度" },
+  { id: "p1", title: "契约哈希 · 八方言编译 · 投影 · 模板", detail: "contractHash + compileAll（8 内置）+ form / dag / mermaid + 3 启动模板 + 模板门禁" },
+  { id: "p1.5", title: "DSH 工具", detail: "spinner_validate · spinner_compile · spinner_project" },
+  { id: "p2", title: "forge-runtime", detail: "调度器 / 检查点 / 预算 / human_gate / 暂停恢复单步重放 / auto-wire" },
+  { id: "p3a", title: "join 输出映射 · tool / http 适配器", detail: "outputMapping 契约化与求值器；tool / http 适配器" },
+  { id: "p3b", title: "八内置方言 · 自定义方言", detail: "deepseek / claude / gpt / gemini / kimi / qwen / grok / generic + 自定义方言目录加载" },
+  { id: "p3c/p3d", title: "org 层五模式 · council-v1", detail: "flat / phased / pair / editor-review / council；裁判独立、返工升级、干预审计、权重计票" },
+  { id: "p4", title: "设置页 · 工作台预览 · 偏好", detail: "本页：概览 / 工作台（模板投影与提示词预览）/ 偏好设置 / 方言 / 模板 / 组织模式" }
+]);
+
+function diag(code, pathStr, message, extra = {}) {
+  return { code, path: pathStr, message, ...extra };
+}
+
+export function loadTemplateIr(templatesDir, templateId) {
+  if (!STARTER_TEMPLATE_IDS.includes(templateId)) {
+    return { ok: false, errors: [diag("SPINNER_E_INPUT", "template", `未知的内置模板 "${String(templateId)}"；可用：${STARTER_TEMPLATE_IDS.join(" / ")}`)] };
+  }
+  const file = path.join(templatesDir, `${templateId}.json`);
+  try {
+    const text = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+    return { ok: true, ir: JSON.parse(text) };
+  } catch (e) {
+    return { ok: false, errors: [diag("SPINNER_E_TEMPLATE_READ", "template", `无法读取模板 ${templateId}.json：${e?.code ?? e?.message ?? e}`)] };
+  }
+}
+
+export function templateSummaries(templatesDir = DEFAULT_TEMPLATES_DIR) {
+  const out = [];
+  for (const id of STARTER_TEMPLATE_IDS) {
+    const loaded = loadTemplateIr(templatesDir, id);
+    if (!loaded.ok) {
+      out.push({ id, ok: false, errors: loaded.errors });
+      continue;
+    }
+    const ir = loaded.ir;
+    const m = ir.manifest ?? {};
+    const nodes = Array.isArray(ir.nodes) ? ir.nodes : [];
+    const validation = validateIR(ir);
+    const gate = validateTemplate(ir);
+    out.push({
+      id,
+      ok: validation.ok,
+      manifestId: m.id ?? null,
+      name: m.name ?? id,
+      description: m.description ?? "",
+      layer: m.layer ?? null,
+      version: m.version ?? null,
+      tags: Array.isArray(m.tags) ? m.tags : [],
+      nodeCount: nodes.length,
+      edgeCount: Array.isArray(ir.edges) ? ir.edges.length : 0,
+      loopCount: Array.isArray(ir.loops) ? ir.loops.length : 0,
+      joinCount: nodes.filter((n) => n?.kind === "join").length,
+      contractHash: contractHash(ir),
+      irDigest: irDigest(ir),
+      validationOk: validation.ok,
+      errorCount: validation.errors.length,
+      warningCount: validation.warnings.length,
+      gateOk: gate.ok
+    });
+  }
+  return out;
+}
+
+function dialectSummaries() {
+  const loaded = loadDialects();
+  return BUILTIN_DIALECT_IDS.map((id) => {
+    const d = loaded.dialects?.[id];
+    if (!d) return { id, label: id, targetModelFamily: id, description: "", tone: "", rules: [], outputContract: [] };
+    return {
+      id: d.id,
+      label: d.label,
+      targetModelFamily: d.targetModelFamily,
+      description: d.description,
+      tone: d.style?.tone ?? "",
+      reasoningPolicy: d.style?.reasoningPolicy ?? "",
+      outputFormat: d.style?.outputFormat ?? "",
+      rules: Array.isArray(d.rules) ? d.rules : [],
+      outputContract: Array.isArray(d.outputContract) ? d.outputContract : []
+    };
+  });
+}
+
+export function buildOverview({ templatesDir = DEFAULT_TEMPLATES_DIR, prefsFile } = {}) {
+  const file = prefsFile ?? preferencesFile();
+  const prefInfo = readPreferences(file);
+  let templates = [];
+  try {
+    templates = templateSummaries(templatesDir);
+  } catch (e) {
+    templates = [];
+  }
+  let custom = { ok: true, dialects: {}, errors: [], fileCount: 0 };
+  try {
+    custom = loadCustomDialects();
+  } catch (e) {
+    custom = { ok: false, dialects: {}, errors: [diag("SPINNER_E_CUSTOM_DIALECTS", "customDialects", String(e?.message ?? e))], fileCount: 0 };
+  }
+  const customIds = Object.keys(custom.dialects ?? {}).sort();
+  return {
+    ok: true,
+    plugin: {
+      name: PACKAGE_JSON.name,
+      version: PACKAGE_JSON.version,
+      description: PACKAGE_JSON.description ?? "",
+      tools: [...SPINNER_TOOL_NAMES],
+      builtinDialects: [...BUILTIN_DIALECT_IDS],
+      templates: [...STARTER_TEMPLATE_IDS]
+    },
+    preferences: prefInfo.preferences,
+    preferencesMeta: { file, exists: prefInfo.exists, error: prefInfo.error, writable: true },
+    dialects: dialectSummaries(),
+    customDialects: {
+      ok: custom.ok === true,
+      dir: defaultCustomDialectDir(),
+      count: customIds.length,
+      ids: customIds,
+      errors: (custom.errors ?? []).map((e) => ({ code: e.code, path: e.path, message: e.message }))
+    },
+    templates,
+    orgPatterns: ORG_PATTERNS.map((id) => ({ id, ...(ORG_PATTERN_INFO[id] ?? { label: id, fit: "", structure: "", roles: [], phases: [], judge: null, rework: null }) })),
+    capabilities: SPINNER_CAPABILITIES.map((c) => ({ ...c }))
+  };
+}
+
+/** 预览：对内置模板做 validateIR / validateTemplate / 三投影 / 八方言编译，返回只读数据（不改任何文件）。 */
+export function buildPreview({ template, dialect, strict, now, templatesDir = DEFAULT_TEMPLATES_DIR } = {}) {
+  const errors = [];
+  const requestedDialect = dialect === undefined || dialect === null || dialect === "" ? "deepseek" : dialect;
+  if (typeof requestedDialect !== "string" || !BUILTIN_DIALECT_IDS.includes(requestedDialect)) {
+    errors.push(diag("SPINNER_E_INPUT", "dialect", `未知方言 "${String(dialect)}"；可用：${BUILTIN_DIALECT_IDS.join(" / ")}`));
+  }
+  if (typeof template !== "string") errors.push(diag("SPINNER_E_INPUT", "template", "template 必须是模板 id 字符串（feature-slice / repair-review-merge / research-brief）"));
+  if (errors.length > 0) return { ok: false, errors };
+  const loaded = loadTemplateIr(templatesDir, template);
+  if (!loaded.ok) return { ok: false, errors: loaded.errors };
+  const ir = loaded.ir;
+  const m = ir.manifest ?? {};
+  const validation = validateIR(ir);
+  let gate;
+  try {
+    gate = validateTemplate(ir);
+  } catch (e) {
+    gate = { ok: false, errors: [diag("SPINNER_E_GATE", "gate", String(e?.message ?? e))], warnings: [] };
+  }
+  let projections = { form: null, dag: null, mermaid: null };
+  try {
+    projections = { form: projectForm(ir), dag: projectTextDag(ir), mermaid: toMermaid(ir) };
+  } catch (e) {
+    projections.error = String(e?.message ?? e);
+  }
+  let compilation = null;
+  if (validation.ok) {
+    try {
+      const compiled = compileAll(ir, { now: typeof now === "string" && now.trim() ? now : new Date().toISOString(), strict: strict === true });
+      const artifacts = Array.isArray(compiled.artifacts) ? compiled.artifacts : [];
+      const chosen = artifacts.find((a) => a.dialect?.id === requestedDialect) ?? null;
+      compilation = {
+        ok: compiled.ok === true,
+        errors: compiled.errors ?? [],
+        warnings: compiled.warnings ?? [],
+        strict: strict === true,
+        contractHash: compiled.contractHash ?? null,
+        selectedDialect: requestedDialect,
+        prompt: chosen?.prompt ?? null,
+        promptDigest: chosen?.promptDigest ?? null,
+        tokenEstimate: chosen?.tokenEstimate ?? null,
+        targetModel: chosen?.targetModel ?? null,
+        generatedAt: chosen?.generatedAt ?? null,
+        dialectStats: artifacts.map((a) => ({ id: a.dialect?.id ?? "?", label: a.dialect?.label ?? "?", tokenEstimate: a.tokenEstimate ?? 0, promptLength: typeof a.prompt === "string" ? a.prompt.length : 0, promptDigest: a.promptDigest ?? null }))
+      };
+    } catch (e) {
+      compilation = { ok: false, errors: [diag("SPINNER_E_COMPILE", "compile", String(e?.message ?? e))], warnings: [], strict: strict === true, selectedDialect: requestedDialect, prompt: null, dialectStats: [] };
+    }
+  }
+  return {
+    ok: true,
+    template: { id: template, manifestId: m.id ?? null, name: m.name ?? template, description: m.description ?? "", layer: m.layer ?? null, version: m.version ?? null, tags: Array.isArray(m.tags) ? m.tags : [], formatVersion: ir.formatVersion ?? null },
+    contractHash: contractHash(ir),
+    irDigest: irDigest(ir),
+    validation: { ok: validation.ok, errors: validation.errors ?? [], warnings: validation.warnings ?? [] },
+    gate: { ok: gate.ok === true, errors: gate.errors ?? [], warnings: gate.warnings ?? [] },
+    projections,
+    compilation,
+    generatedAt: new Date().toISOString()
+  };
+}
+
+export function createSpinnerApi(options = {}) {
+  const templatesDir = options.templatesDir ?? DEFAULT_TEMPLATES_DIR;
+  const file = options.preferencesFile ?? preferencesFile(options.env ?? process.env);
+
+  function updatePreferences(patch) {
+    const check = validatePreferencesPatch(patch);
+    if (!check.ok) return { ok: false, errors: check.errors };
+    const current = readPreferences(file).preferences;
+    try {
+      const saved = writePreferences(file, { ...current, ...check.value });
+      return { ok: true, preferences: saved };
+    } catch (e) {
+      return { ok: false, errors: [diag("SPINNER_E_PREF_IO", "preferences", `保存偏好失败：${e?.message ?? e}`)] };
+    }
+  }
+
+  function resetPreferences() {
+    try {
+      const saved = writePreferences(file, defaultPreferences());
+      return { ok: true, preferences: saved };
+    } catch (e) {
+      return { ok: false, errors: [diag("SPINNER_E_PREF_IO", "preferences", `重置偏好失败：${e?.message ?? e}`)] };
+    }
+  }
+
+  return {
+    preferenceFile: file,
+    templatesDir,
+    overview: () => buildOverview({ templatesDir, prefsFile: file }),
+    updatePreferences,
+    resetPreferences,
+    preview: (params = {}) => buildPreview({ ...params, templatesDir })
+  };
+}
+
+function sendJson(res, status, body, headOnly = false) {
+  const text = JSON.stringify(body);
+  const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-length": Buffer.byteLength(text) };
+  if (typeof res.writeHead === "function") res.writeHead(status, headers);
+  if (typeof res.end === "function") res.end(headOnly ? undefined : text);
+}
+
+async function readJsonBody(req, limit = 256 * 1024) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw Object.assign(new Error("request body too large"), { status: 413, code: "SPINNER_E_BODY_TOO_LARGE" });
+    chunks.push(chunk);
+  }
+  if (size === 0) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw Object.assign(new Error("request body is not valid JSON"), { status: 400, code: "SPINNER_E_BODY_JSON" });
+  }
+}
+
+/** 构造三个同源路由（纯函数，便于测试直接调用 handler）。 */
+export function createSpinnerRoutes(api) {
+  const json = (handler, allowed) => async (req, res) => {
+    const method = String(req?.method ?? "GET").toUpperCase();
+    const headOnly = method === "HEAD";
+    try {
+      if (!allowed.includes(method) && !(headOnly && allowed.includes("GET"))) {
+        sendJson(res, 405, { ok: false, errors: [diag("SPINNER_E_METHOD", "", `use ${allowed.join("/")}`)] });
+        return;
+      }
+      const result = await handler(req, method);
+      const status = typeof result?.status === "number" ? result.status : result?.ok === false ? 400 : 200;
+      sendJson(res, status, result?.body ?? result, headOnly);
+    } catch (e) {
+      const status = Number.isInteger(e?.status) ? e.status : 500;
+      sendJson(res, status, { ok: false, errors: [diag(typeof e?.code === "string" ? e.code : "SPINNER_E_INTERNAL", "", String(e?.message ?? e))] });
+    }
+  };
+
+  const overview = json(async () => api.overview(), ["GET", "HEAD"]);
+  const preferences = json(async (req) => {
+    const body = await readJsonBody(req);
+    if (body && typeof body === "object" && body.reset === true) return api.resetPreferences();
+    const patch = body && typeof body === "object" ? body.patch : undefined;
+    if (patch === undefined) return { ok: false, errors: [diag("SPINNER_E_INPUT", "patch", "请求体应为 {patch:{...}} 或 {reset:true}")] };
+    return api.updatePreferences(patch);
+  }, ["POST"]);
+  const preview = json(async (req) => {
+    const body = await readJsonBody(req);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, errors: [diag("SPINNER_E_INPUT", "", "请求体必须是 JSON 对象")] };
+    if (body.strict !== undefined && typeof body.strict !== "boolean") return { ok: false, errors: [diag("SPINNER_E_INPUT", "strict", "strict 必须是布尔值")] };
+    if (body.now !== undefined && typeof body.now !== "string") return { ok: false, errors: [diag("SPINNER_E_INPUT", "now", "now 必须是 ISO 时间字符串")] };
+    return api.preview({ template: body.template, dialect: body.dialect, strict: body.strict, now: body.now });
+  }, ["POST"]);
+
+  return [
+    { kind: "exact", path: SPINNER_API.overview, handler: overview },
+    { kind: "exact", path: SPINNER_API.preferences, handler: preferences },
+    { kind: "exact", path: SPINNER_API.preview, handler: preview }
+  ];
+}
+
+/** 在 DSH 的 webServer 上注册路由；返回 {registered, paths, api, dispose}。 */
+export function registerSpinnerRoutes(ctx, options = {}) {
+  const webServer = ctx?.get?.("webServer") ?? ctx?.webServer ?? null;
+  if (!webServer || typeof webServer.register !== "function") {
+    return { registered: false, reason: "webServer service unavailable", paths: [], dispose: () => {} };
+  }
+  const api = options.api ?? createSpinnerApi(options);
+  const routes = createSpinnerRoutes(api);
+  const disposers = [];
+  try {
+    for (const route of routes) {
+      const d = webServer.register(route);
+      if (typeof d === "function") disposers.push(d);
+      else if (d && typeof d.dispose === "function") disposers.push(() => d.dispose());
+    }
+  } catch (e) {
+    for (const d of disposers.reverse()) { try { d(); } catch { /* ignore */ } }
+    return { registered: false, reason: `route register failed: ${e?.message ?? e}`, paths: [], dispose: () => {} };
+  }
+  return {
+    registered: true,
+    paths: routes.map((r) => r.path),
+    api,
+    dispose: () => {
+      for (const d of disposers.reverse()) { try { d(); } catch { /* ignore */ } }
+    }
+  };
+}

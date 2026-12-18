@@ -1,6 +1,6 @@
-# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime + P3a + P3b（八方言与自定义方言加载）+ P3c/P3d（org 层五模式）
+# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime + P3a + P3b（八方言与自定义方言加载）+ P3c/P3d（org 层五模式）+ P4 设置页 UI
 
-> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）；P2 交付 **`forge-runtime`**（调度器 `next(state, ir)`、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算）；P3a 对齐 **join 输出映射**（`node.outputMapping` 纳入契约边界、内置求值器、三个模板的 join 显式映射）并补齐 **`tool` / `http` 适配器**；P3b 补齐 **五个方言（gemini / kimi / qwen / grok / generic）→ 共 8 个内置方言** + **自定义方言加载器**（字段完整 + 契约一致性检查，`~/.dsh/forge/dialects/*.json`）；P3c 交付 **org 层**（flat / phased / pair 模式、角色与阶段、裁判独立校验、返工上限自动升级 human_gate、运行时干预审计与重放、org 切换不改 flow IR）；P3d 补齐 **editor-review 与 council 模式**（council-v1 权重公式、open 理由聚类计票 / binary 盲投、平票交 human_gate）。
+> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）；P2 交付 **`forge-runtime`**（调度器 `next(state, ir)`、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算）；P3a 对齐 **join 输出映射**（`node.outputMapping` 纳入契约边界、内置求值器、三个模板的 join 显式映射）并补齐 **`tool` / `http` 适配器**；P3b 补齐 **五个方言（gemini / kimi / qwen / grok / generic）→ 共 8 个内置方言** + **自定义方言加载器**（字段完整 + 契约一致性检查，`~/.dsh/forge/dialects/*.json`）；P3c 交付 **org 层**（flat / phased / pair 模式、角色与阶段、裁判独立校验、返工上限自动升级 human_gate、运行时干预审计与重放、org 切换不改 flow IR）；P3d 补齐 **editor-review 与 council 模式**（council-v1 权重公式、open 理由聚类计票 / binary 盲投、平票交 human_gate）；P4 交付 **设置页 UI**（DSH 设置分区 `dsh-spinner`：概览 / 工作台实时只读预览 / 偏好设置 / 方言 / 模板 / 组织模式；同源 `/api/spinner/*`；偏好存 `<DSH_HOME|~/.dsh>/storages/dsh-spinner/preferences.json`）。
 > 纯 JavaScript（Node ≥ 20，ESM），**零运行时依赖**；不联网、不调用模型、不执行子进程、不执行 IR。
 > 单源规范：`../dsh-forge-architecture.md`（主规范）；入口清单：`../dsh-forge-P0-handoff.md`。二者冲突时以主规范为准。
 > **名称**：项目与 npm 包名是 `dsh-spinner`（2026-12-17 由 `dsh-forge` 改名；GitHub 仓库 `382quaii/dsh-spinner`）。主规范的文件名、架构层固有的 `forge-*` 包目录、`FORGE_E_*` 错误码与 CLI 命令 `forge-validate` 沿用原名，不在改名范围。
@@ -13,6 +13,9 @@ dsh-spinner/
 ├─ index.js                 # 包根入口：库命名导出 + DSH 插件 name / inject / apply
 ├─ cordis.patch.yml         # P1.5：DSH bundle patch（id: spinner）
 ├─ src/dsh/plugin.js        # P1.5：DSH Host 薄封装（三个工具的定义 / 来源解析 / 注册与释放）
+├─ src/dsh/ui.js            # P4：设置页 Host API（overview / preferences / preview 同源路由）
+├─ src/dsh/preferences.js   # P4：UI 偏好校验 / 归一 / 原子持久化
+├─ ui/client.js             # P4：Web Client 设置页（settings.section · 六个标签 · 无构建纯 React.createElement）
 ├─ packages/
 │  ├─ core-contracts/
 │  │  ├─ ir.schema.json     # IR 的 JSON Schema（Draft 2020-12）
@@ -65,8 +68,9 @@ dsh-spinner/
 │  ├─ P3-align-adapters.md  # P3a：join 输出映射语法、tool/http 适配器契约
 │  ├─ P3b-dialects.md       # P3b：八个内置方言、自定义方言格式与加载规则
 │  ├─ P3c-org.md            # P3c：org 层结构、模式、校验、返工升级、干预
-│  └─ P3d-org-modes.md      # P3d：editor-review / council 模式、council-v1 权重与计票
-├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin；P2：p2.*；P3a：p3.*；P3b：p3b.*；P3c：p3c.org；P3d：p3d.org-modes）
+│  ├─ P3d-org-modes.md      # P3d：editor-review / council 模式、council-v1 权重与计票
+│  └─ P4-ui.md              # P4：设置页 UI 设计、Host API、偏好、实测、限制
+├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin；P2：p2.*；P3a：p3.*；P3b：p3b.*；P3c：p3c.org；P3d：p3d.org-modes；P4：p4.ui）
 ├─ README.md
 ├─ P0-completion-report.md
 ├─ P1-completion-report.md
@@ -74,10 +78,11 @@ dsh-spinner/
 ├─ P3a-completion-report.md
 ├─ P3b-completion-report.md
 ├─ P3c-completion-report.md
-└─ P3d-completion-report.md
+├─ P3d-completion-report.md
+└─ P4-completion-report.md
 ```
 
-**仍未包含**：其余 17 个模板、org 图表 UI、返工自动回滚重做、`bounds.retries` 重试策略、`contractTests` 的真实模型重跑、UI / 画布 / 设置页、评测 / 漂移 / 市场。P2/P3a 的 runtime 只做图调度、状态机与适配器层：不调用模型、不起子进程（真正执行交给注入的适配器；tool 执行器 / fetch 由宿主提供）；DSH 薄封装仍只有三个只读工具（不含 systemPrompt 注入、UI 面板、自动调度）。
+**仍未包含**：其余 17 个模板、org 图表 UI / 画布编辑器、返工自动回滚重做、`bounds.retries` 重试策略、`contractTests` 的真实模型重跑、评测 / 漂移 / 市场、runtime 控制面板（run/pause/intervene 不暴露在 UI）。P2/P3a 的 runtime 只做图调度、状态机与适配器层：不调用模型、不起子进程（真正执行交给注入的适配器；tool 执行器 / fetch 由宿主提供）；DSH 薄封装仍只有三个只读工具（P4 的 UI 只读预览 + 偏好，不含 systemPrompt 注入、自动调度）。
 
 ---
 
@@ -361,8 +366,8 @@ console.log(explain(verdict));
 
 ## 9. 当前状态
 
-- 版本 `0.8.0`（P0 + P1 + P1.5 + P2 runtime + P3a + P3b + P3c + P3d）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
-- 测试：282 个用例（P0 145 + P1 57 + P1.5 10 + P2 22 + P3a 20 + P3b 9 + P3c 11 + P3d 8）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（281 通过）。
+- 版本 `0.9.0`（P0 + P1 + P1.5 + P2 runtime + P3a + P3b + P3c + P3d + P4 设置页 UI）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
+- 测试：290 个用例（P0 145 + P1 57 + P1.5 10 + P2 22 + P3a 20 + P3b 9 + P3c 11 + P3d 8 + P4 8）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（289 通过）。
 - P0 见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11；P2 见 `P2-completion-report.md`、`docs/P2-runtime.md`、§12；P3a 见 `P3a-completion-report.md`、`docs/P3-align-adapters.md`、§13；P3b 见 `P3b-completion-report.md`、`docs/P3b-dialects.md`、§14；P3c 见 `P3c-completion-report.md`、`docs/P3c-org.md`、§15；P3d 见 `P3d-completion-report.md`、`docs/P3d-org-modes.md`、§16。
 
 ---
@@ -854,4 +859,50 @@ import { computeCouncilWeights, tallyCouncilVotes, normalizeCouncilReason, COUNC
 
 ### 16.4 测试
 
-`test/p3d.org-modes.test.js`（8）：五模式清单 + editor-review/council 构造与契约不变 + repair 模板 human_gate 默认归 signer；editor-review 错误与 validateOrg 结构要求；council 成员选项与 nodeRoles 错误；权重公式数值 / audit / 冷启动 / n=0 / 范围 / 非法输入；open 理由聚类与簇最大权重；平票（open/binary）与 binary 票数胜出；tally 错误路径；runtime `ctx.role` 跟随 council nodeRoles 分配。全套 282 项（281 通过 + 1 沙箱跳过）。
+`test/p3d.org-modes.test.js`（8）：五模式清单 + editor-review/council 构造与契约不变 + repair 模板 human_gate 默认归 signer；editor-review 错误与 validateOrg 结构要求；council 成员选项与 nodeRoles 错误；权重公式数值 / audit / 冷启动 / n=0 / 范围 / 非法输入；open 理由聚类与簇最大权重；平票（open/binary）与 binary 票数胜出；tally 错误路径；runtime `ctx.role` 跟随 council nodeRoles 分配。（P3d 当时全套 282：281 通过 + 1 沙箱跳过；P4 后 290。）
+
+---
+
+## 17. P4：设置页 UI（v0.9.0）
+
+参考 `dsh-context`（0.94.0）的设置偏好卡片布局，为 dsh-spinner 做了 DSH Web 设置页分区：**概览 / 工作台 / 偏好设置 / 方言 / 模板 / 组织模式**。设计见 `docs/P4-ui.md`，验收见 `P4-completion-report.md`。
+
+### 17.1 怎么打开
+
+DSH Desktop 中按 `Ctrl+,` 打开 **设置** → 左侧 **dsh-spinner**。分区通过 `settings.section` 槽注册（`ui/client.js`，id `spinner-settings`，order 27）；`package.json` 的 `dsh.client.platform = "web"` 与 `exports["./client"] = "./ui/client.js"` 让 DSH 加载浏览器侧模块。无需另装依赖或构建。
+
+### 17.2 六个标签
+
+| 标签 | 内容 |
+|---|---|
+| 概览 | 插件状态（版本、4 个统计：8 方言 / 3 模板 / 5 org 模式 / 3 工具、快捷跳转）、能力地图（P0→P4）、DSH 工具说明、自定义方言摘要（目录 / 数量 / 错误） |
+| 工作台 | 只读预览：模板 + 方言下拉、投影形式（表单 / 文本 DAG / Mermaid）、strict 开关；调用 `/api/spinner/preview` 显示校验 / 门禁 / 编译三态、诊断列表、表单节点卡片或 DAG/Mermaid 原文、所选方言 prompt + token 估算 + 复制提示词 + 八方言 token 条形图；`showDiagnostics` 打开时显示完整 contractHash / irDigest / promptDigest / manifest 等 |
+| 偏好设置 | 默认标签、默认模板、默认方言、默认投影、`strictByDefault`、`showDiagnostics`；改动即时保存并提示；恢复默认；存储文件与状态 |
+| 方言 | 8 个内置方言卡（label / id / targetModelFamily / 描述 / 语气 / 规则与输出契约折叠 / 默认标记 / 设为默认）；自定义方言目录、已加载 id 与错误 |
+| 模板 | 3 个模板卡（名称 / id / 描述 / 节点·边·join·循环数 / layer / 标签 / 校验与门禁状态 / 完整 contractHash / 设为默认 / 在工作台打开） |
+| 组织模式 | 5 个 org 模式卡（适配场景、结构、角色、阶段、裁判、返工上限与 backTo）+ 说明 |
+
+### 17.3 Host 同源 API（`src/dsh/ui.js`）
+
+`plugin.js` 的 `apply` 通过 `ctx.inject(['webServer'], …)` 挂到 DSH 既有 `webServer`；失败仅告警。
+
+| 路由 | 方法 | 说明 |
+|---|---|---|
+| `/api/spinner/overview` | GET / HEAD | 插件元数据、偏好、8 方言（含规则）、3 模板摘要、5 org 模式、自定义方言状态、能力地图 |
+| `/api/spinner/preferences` | POST | `{patch:{…}}` 保存部分偏好；`{reset:true}` 恢复默认；非法 → 400 `SPINNER_E_PREF_INVALID` |
+| `/api/spinner/preview` | POST | `{template, dialect?, strict?, now?}` → `{ok, template, contractHash, irDigest, validation, gate, projections:{form,dag,mermaid}, compilation:{prompt, promptDigest, tokenEstimate, dialectStats[8],…}}`；只对包内 3 模板与 8 内置方言，只读算，不写文件、不联网、不调模型 |
+
+错误统一 `{ok:false, errors:[{code, path, message}]}`（`SPINNER_E_METHOD` 405 / `SPINNER_E_BODY_JSON` 400 / `SPINNER_E_BODY_TOO_LARGE` 413 / `SPINNER_E_INPUT` 400 / `SPINNER_E_PREF_INVALID` 400 / `SPINNER_E_PREF_IO` / `SPINNER_E_INTERNAL` 500）；响应 `cache-control: no-store`。
+
+### 17.4 偏好（`src/dsh/preferences.js`）
+
+默认：`{defaultTab:"overview", defaultTemplate:"feature-slice", defaultDialect:"deepseek", defaultProjection:"form", strictByDefault:false, showDiagnostics:false}`。
+
+- `validatePreferencesPatch` 只接受已知键 + 合法值；`normalizePreferences` 宽松归一。`readPreferences` 文件不存在或损坏回退默认；`writePreferences` 先校验再临时文件 + `rename` 原子写。
+- 文件：`preferencesFile(env)` = `<DSH_HOME 或 ~/.dsh>/storages/dsh-spinner/preferences.json`（不写 profile 的 `cordis.patch.yml`，不写其它插件数据）。
+- **偏好只影响设置页的工作台/展示**（默认标签、初始模板/方言/投影、strict 预览、诊断详情开关）；不改变 DSH 工具的参数默认值、agent 行为、契约哈希或任何 IR。
+
+### 17.5 实测与测试
+
+- DSH Desktop 运行中实测：`Ctrl+,` → 设置侧栏出现 **dsh-spinner**；概览渲染 8/3/5/3 统计与能力地图；工作台选 `feature-slice / deepseek` 显示「校验通过 / 模板门禁通过 / 编译通过」与 `11 节点 · 25 边 · 1 join`；偏好页开关 `showDiagnostics` 保存后出现绿色「诊断显示已保存」且磁盘文件 `"showDiagnostics": true`，存储信息「存在」变为「是」；点「恢复默认偏好」后开关恢复关闭且文件回到全默认。
+- `test/p4.ui.test.js`（8）：偏好校验/归一/原子读写/损坏回退；overview 字段；偏好 API 保存/拒绝非法/reset；preview 三模板 × 八方言 + 未知输入；路由方法与错误码（405/400/413/坏 JSON）；`registerSpinnerRoutes` 注册/释放/优雅失败；Client 清单 + vm 沙箱中执行 `ui/client.js` 验证 `settings.section` 注册与降级；Host `apply` 的 webServer 注入与工具注册共存。全套 290 项（289 通过 + 1 沙箱跳过）。
