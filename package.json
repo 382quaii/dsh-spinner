@@ -1,7 +1,7 @@
 {
   "name": "dsh-spinner",
-  "version": "0.3.0",
-  "description": "dsh-spinner：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 三方言编译器 / 投影 / 三个启动模板 + DSH Host 薄封装（validate / compile / project 三个工具）",
+  "version": "0.4.0",
+  "description": "dsh-spinner：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 三方言编译器 / 投影 / 三个启动模板 + DSH Host 薄封装 + P2 forge-runtime（调度器 / runState / auto-wire / subagent 与 human_gate 适配器 / 单环）",
   "repository": {
     "type": "git",
     "url": "https://github.com/382quaii/dsh-spinner.git"
@@ -28,6 +28,13 @@
     "./authoring/dialects": "./packages/forge-authoring/dialects/index.js",
     "./authoring/sanitize": "./packages/forge-authoring/sanitize.js",
     "./authoring/lint": "./packages/forge-authoring/lint.js",
+    "./runtime": "./packages/forge-runtime/index.js",
+    "./runtime/scheduler": "./packages/forge-runtime/scheduler.js",
+    "./runtime/runtime": "./packages/forge-runtime/runtime.js",
+    "./runtime/runState": "./packages/forge-runtime/runState.js",
+    "./runtime/adapters": "./packages/forge-runtime/adapters.js",
+    "./runtime/autoWire": "./packages/forge-runtime/autoWire.js",
+    "./runtime/expr": "./packages/forge-runtime/expr.js",
     "./templates/*": "./templates/*",
     "./plugin": "./src/dsh/plugin.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
@@ -43,7 +50,8 @@
     "docs/**/*.md",
     "README.md",
     "P0-completion-report.md",
-    "P1-completion-report.md"
+    "P1-completion-report.md",
+    "P2-completion-report.md"
   ],
   "dsh": {
     "bundle": {

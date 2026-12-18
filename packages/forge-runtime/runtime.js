@@ -1,0 +1,810 @@
+// forge-runtime 引擎（P2）：调度循环 + 节点执行（系统节点/适配器）+ runState/检查点 + human_gate 恢复 + 预算。
+// 运行时只做图调度与状态机；不调用模型、不起子进程、不写外部系统——这些全部交给注入的适配器。
+// 公开契约见主规范 §4.2：start / pause / resume / step / stop / state / checkpoint / resumeGate / replay。
+
+import { validateIR } from "../core-contracts/validate.js";
+import { next, nodeInputs, buildLoopInfo, sortedNodes, isOutputNode } from "./scheduler.js";
+import { evaluateCondition } from "./expr.js";
+import { createInitialState, cloneState, resolveBudget, nowMs, RuntimeError, isTerminal } from "./runState.js";
+import { normalizeAdapters, resolveAdapter, createHumanGateAdapter } from "./adapters.js";
+import { planWiring } from "./autoWire.js";
+
+let SEQ = 0;
+
+function newRunId() {
+  SEQ += 1;
+  return `run-${Date.now().toString(36)}-${SEQ}`;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function errorInfo(err, fallbackCode = "ADAPTER_FAILED") {
+  return {
+    code: typeof err?.code === "string" ? err.code : fallbackCode,
+    message: String(err?.message ?? err ?? "unknown error")
+  };
+}
+
+function normalizeOutput(output) {
+  if (output === undefined || output === null) return {};
+  if (typeof output === "object" && !Array.isArray(output)) return output;
+  return { value: output };
+}
+
+function computeBodyValue(node, entry) {
+  const inputProps = Object.keys(node?.schema?.input?.properties ?? {});
+  const keys = Object.keys(entry ?? {});
+  if (keys.length === 1) return entry[keys[0]];
+  if (inputProps.length === 1) return entry[inputProps[0]];
+  return { ...(entry ?? {}) };
+}
+
+function computeLoopDoneOutput(node, feedback, entry, bodyValue) {
+  const props = Object.keys(node?.schema?.output?.properties ?? {});
+  const out = {};
+  const fb = feedback && typeof feedback === "object" && !Array.isArray(feedback) ? feedback : {};
+  const fallback = () => {
+    for (const k of ["done", "text", "result", "value", "merged", "answer"]) if (fb[k] !== undefined) return fb[k];
+    if (typeof feedback === "string" || typeof feedback === "number" || typeof feedback === "boolean") return feedback;
+    for (const k of Object.keys(entry ?? {})) return entry[k];
+    return undefined;
+  };
+  for (const p of props) {
+    if (p === "body") {
+      out[p] = bodyValue;
+    } else if (p in fb) {
+      out[p] = fb[p];
+    } else {
+      out[p] = fallback();
+    }
+  }
+  if (props.length === 0) out.done = fallback();
+  return out;
+}
+
+/**
+ * 创建运行时实例。所有方法也可通过默认单例（index.js 的具名导出）调用。
+ * defaults: { adapters, clock, onEvent, checkpointStore, lease, budget, autoRun, requireWired, input }
+ */
+export function createRuntime(defaults = {}) {
+  const runs = new Map();
+
+  const builtinHumanGate = createHumanGateAdapter();
+
+  function resolveRunOptions(options) {
+    const o = { ...defaults, ...(options ?? {}) };
+    return {
+      adapters: normalizeAdapters([...(Array.isArray(o.adapters) ? o.adapters : []), builtinHumanGate]),
+      clock: typeof o.clock === "function" ? o.clock : undefined,
+      onEvent: typeof o.onEvent === "function" ? o.onEvent : null,
+      checkpointStore: o.checkpointStore && typeof o.checkpointStore.save === "function" ? o.checkpointStore : o.checkpointStore && typeof o.checkpointStore === "function" ? { save: o.checkpointStore } : null,
+      lease: o.lease ?? {},
+      budget: o.budget ?? {},
+      autoRun: o.autoRun !== false,
+      requireWired: o.requireWired !== false,
+      input: o.input && typeof o.input === "object" ? structuredClone(o.input) : {},
+      now: o.now
+    };
+  }
+
+  function getRun(runId) {
+    const run = runs.get(runId);
+    if (!run) throw new RuntimeError("RUN_NOT_FOUND", `未找到 runId=${runId}`);
+    return run;
+  }
+
+  function emit(run, event) {
+    const evt = { ...event, runId: run.runId, at: run.clock() };
+    run.events.push(evt);
+    if (run.onEvent) {
+      try {
+        run.onEvent(evt);
+      } catch {
+        // 监听器异常不影响调度
+      }
+    }
+    return evt;
+  }
+
+  function settleRun(run, status, extra = {}) {
+    if (isTerminal(run.state.status)) return false;
+    run.state.status = status;
+    run.state.finishedAt = run.clock();
+    // 终态时仍未激活的节点统一记为 skipped（未执行、也不计为成功）
+    for (const ns of Object.values(run.state.nodes)) {
+      if (ns.state === "idle") ns.state = "skipped";
+    }
+    if (extra.reason !== undefined) run.state.reason = extra.reason;
+    if (extra.error !== undefined) run.state.error = extra.error;
+    emit(run, { type: "run/finished", status, ...(extra.reason !== undefined ? { reason: extra.reason } : {}), ...(extra.error ? { error: extra.error } : {}) });
+    return true;
+  }
+
+  function failRun(run, code, message, extra = {}) {
+    return settleRun(run, "failed", { error: { code, message, ...extra } });
+  }
+
+  // ---- budget ----
+  function budgetExceeded(run, resource, message) {
+    if (isTerminal(run.state.status)) return;
+    run.state.status = "budget-exhausted";
+    run.state.finishedAt = run.clock();
+    run.state.error = { code: "BUDGET_EXHAUSTED", resource, message };
+    for (const ns of Object.values(run.state.nodes)) {
+      if (ns.state === "idle") ns.state = "skipped";
+    }
+    emit(run, { type: "budget/exhausted", resource, message });
+    emit(run, { type: "run/finished", status: "budget-exhausted", error: run.state.error });
+    cancelRunning(run, "budget-exhausted");
+  }
+
+  function consume(run, nodeId, usage = {}) {
+    const tokens = Number(usage.tokens) || 0;
+    const cost = Number(usage.cost) || 0;
+    // 每次适配器实际执行已在 launchAdapterNode 里计过 1 次 calls；这里只在调用方显式传 calls 时累加。
+    const calls = usage.calls === undefined ? 0 : Number(usage.calls) || 0;
+    const total = run.state.usage.total;
+    total.tokens += tokens;
+    total.cost += cost;
+    total.calls += calls;
+    for (const loopId of run.nodeLoops.get(nodeId) ?? []) {
+      if (!run.state.usage.loops[loopId]) run.state.usage.loops[loopId] = { tokens: 0, cost: 0, calls: 0 };
+      run.state.usage.loops[loopId].tokens += tokens;
+      run.state.usage.loops[loopId].cost += cost;
+      run.state.usage.loops[loopId].calls += calls;
+    }
+    const b = run.state.budget;
+    if (b.tokens > 0 && total.tokens > b.tokens) {
+      budgetExceeded(run, "tokens", `总 token 用量 ${total.tokens} 超过预算 ${b.tokens}`);
+      return false;
+    }
+    if (b.cost > 0 && total.cost > b.cost) {
+      budgetExceeded(run, "cost", `总成本 ${total.cost} 超过预算 ${b.cost}`);
+      return false;
+    }
+    for (const loopId of run.nodeLoops.get(nodeId) ?? []) {
+      const def = run.loopDefs.get(loopId);
+      const lb = def?.budget;
+      const used = run.state.usage.loops[loopId];
+      if (lb && lb.tokens !== undefined && lb.tokens > 0 && used.tokens > lb.tokens) {
+        budgetExceeded(run, "loop-tokens", `循环 ${loopId} 的 token 用量 ${used.tokens} 超过循环预算 ${lb.tokens}`);
+        return false;
+      }
+      if (lb && lb.cost !== undefined && lb.cost > 0 && used.cost > lb.cost) {
+        budgetExceeded(run, "loop-cost", `循环 ${loopId} 的成本 ${used.cost} 超过循环预算 ${lb.cost}`);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function checkWallBudget(run) {
+    if (isTerminal(run.state.status)) return true;
+    const b = run.state.budget;
+    if (b.wallMs > 0 && run.clock() - run.state.startedAt >= b.wallMs) {
+      budgetExceeded(run, "wallMs", `运行时长超过预算 ${b.wallMs}ms`);
+      return false;
+    }
+    return true;
+  }
+
+  function checkLoopBudgetBeforeRound(run, controller) {
+    const info = run.loopInfo.get(controller);
+    const lb = info?.def?.budget;
+    if (!lb) return true;
+    const used = run.state.usage.loops[info.id] ?? { tokens: 0, cost: 0 };
+    if (lb.tokens !== undefined && lb.tokens > 0 && used.tokens > lb.tokens) {
+      budgetExceeded(run, "loop-tokens", `循环 ${info.id} 的 token 用量 ${used.tokens} 超过循环预算 ${lb.tokens}`);
+      return false;
+    }
+    if (lb.wallMs !== undefined && lb.wallMs > 0) {
+      const elapsed = run.clock() - (run.state.loops[controller]?.startedAt ?? run.state.startedAt);
+      if (elapsed >= lb.wallMs) {
+        budgetExceeded(run, "loop-wallMs", `循环 ${info.id} 的运行时长 ${elapsed}ms 超过循环预算 ${lb.wallMs}ms`);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // ---- checkpoint ----
+  async function persistCheckpoint(run, reason, triggerNodeId) {
+    const seq = run.checkpoints.length + 1;
+    const snapshot = {
+      schemaVersion: 1,
+      runId: run.runId,
+      seq,
+      reason,
+      ...(triggerNodeId ? { nodeId: triggerNodeId } : {}),
+      createdAt: run.clock(),
+      state: cloneState(run.state)
+    };
+    if (run.checkpointStore) {
+      try {
+        await run.checkpointStore.save(cloneState(snapshot));
+      } catch (e) {
+        failRun(run, "CHECKPOINT_FAILED", `检查点写入失败，按规范中止推进：${e?.message ?? e}`);
+        return null;
+      }
+    }
+    run.checkpoints.push(snapshot);
+    emit(run, { type: "checkpoint/saved", seq, reason, ...(triggerNodeId ? { nodeId: triggerNodeId } : {}) });
+    return snapshot;
+  }
+
+  // ---- token / cancel ----
+  function cancelRunning(run, reason) {
+    for (const { token } of run.running.values()) {
+      try {
+        token.cancel(reason);
+      } catch {
+        // 取消回调异常不阻断其它节点
+      }
+    }
+    // 尚未被取走的 gate 等待也一并取消
+    for (const [eventId, waiter] of [...run.gateWaiters.entries()]) {
+      run.gateWaiters.delete(eventId);
+      try {
+        waiter.reject(new RuntimeError("CANCELLED", `human_gate 被取消（${reason}）`));
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  // ---- adapter node execution ----
+  function launchAdapterNode(run, node, adapter) {
+    const ns = run.state.nodes[node.id];
+    ns.state = "running";
+    ns.startedAt = run.clock();
+    ns.attempts = (ns.attempts ?? 0) + 1;
+    run.state.usage.total.calls += 1;
+    for (const loopId of run.nodeLoops.get(node.id) ?? []) {
+      if (!run.state.usage.loops[loopId]) run.state.usage.loops[loopId] = { tokens: 0, cost: 0, calls: 0 };
+      run.state.usage.loops[loopId].calls += 1;
+    }
+    delete ns.error;
+    delete ns.gate;
+    emit(run, { type: "node/started", nodeId: node.id, kind: node.kind, impl: node.impl ?? null, attempt: ns.attempts });
+    const inputs = nodeInputs(run.state, run.ir, node.id).inputs;
+    ns.inputs = structuredClone(inputs);
+
+    const abort = new AbortController();
+    const token = {
+      runId: run.runId,
+      nodeId: node.id,
+      cancelled: false,
+      cancelReason: null,
+      signal: abort.signal,
+      hooks: [],
+      cancel(reason = "cancelled") {
+        if (this.cancelled) return;
+        this.cancelled = true;
+        this.cancelReason = reason;
+        try {
+          abort.abort(reason);
+        } catch {
+          // ignore
+        }
+        try {
+          if (typeof adapter.cancel === "function") adapter.cancel(this, ctx);
+        } catch {
+          // 适配器取消失败不影响状态机
+        }
+        for (const hook of this.hooks.splice(0)) {
+          try {
+            hook(reason);
+          } catch {
+            // ignore
+          }
+        }
+      }
+    };
+    const ctx = {
+      runId: run.runId,
+      nodeId: node.id,
+      token,
+      signal: token.signal,
+      state: () => cloneState(run.state),
+      consume: (usage) => consume(run, node.id, usage),
+      requestHumanGate: (n, input) => requestHumanGate(run, n, input, token),
+      emit: (evt) => emit(run, { ...evt, nodeId: node.id })
+    };
+    run.tokens.set(node.id, token);
+
+    const bounds = node.bounds && typeof node.bounds === "object" ? node.bounds : {};
+    const timeoutMs = Number.isFinite(Number(bounds.timeoutMs)) && Number(bounds.timeoutMs) > 0 ? Number(bounds.timeoutMs) : 0;
+
+    const p = (async () => {
+      let timer = null;
+      try {
+        const work = Promise.resolve().then(() => adapter.execute(node, inputs, ctx));
+        let raw;
+        if (timeoutMs > 0) {
+          raw = await Promise.race([
+            work,
+            new Promise((_, reject) => {
+              timer = setTimeout(() => {
+                token.cancel("timeout");
+                reject(new RuntimeError("TIMEOUT", `节点 ${node.id} 超过 bounds.timeoutMs=${timeoutMs}`));
+              }, timeoutMs);
+              if (typeof timer.unref === "function") timer.unref();
+            })
+          ]);
+        } else {
+          raw = await work;
+        }
+        if (timer) clearTimeout(timer);
+        // 终态 / 被取消：绝不写 success
+        if (token.cancelled || run.state.status === "stopped") {
+          ns.state = token.cancelReason === "stopped" || run.state.status === "stopped" ? "cancelled" : "cancelled";
+          ns.finishedAt = run.clock();
+          emit(run, { type: "node/cancelled", nodeId: node.id, reason: token.cancelReason ?? "cancelled" });
+          return;
+        }
+        if (run.state.status === "budget-exhausted") {
+          ns.state = "failed";
+          ns.finishedAt = run.clock();
+          ns.error = { code: "BUDGET_EXHAUSTED", message: "预算耗尽，节点结果不计为成功" };
+          emit(run, { type: "node/failed", nodeId: node.id, error: ns.error });
+          return;
+        }
+        ns.state = "completed";
+        ns.output = normalizeOutput(raw);
+        ns.finishedAt = run.clock();
+        emit(run, { type: "node/finished", nodeId: node.id, output: ns.output });
+      } catch (e) {
+        if (timer) clearTimeout(timer);
+        if (run.state.status === "budget-exhausted") {
+          ns.state = "failed";
+          ns.error = { code: "BUDGET_EXHAUSTED", message: "预算耗尽" };
+          ns.finishedAt = run.clock();
+          emit(run, { type: "node/failed", nodeId: node.id, error: ns.error });
+          return;
+        }
+        if (run.state.status === "stopped" || token.cancelled) {
+          ns.state = "cancelled";
+          ns.finishedAt = run.clock();
+          emit(run, { type: "node/cancelled", nodeId: node.id, reason: token.cancelReason ?? "cancelled" });
+          return;
+        }
+        // onError: default + defaultOutput → 降级为默认输出
+        if (node.onError === "default" && node.defaultOutput !== undefined) {
+          ns.state = "completed";
+          ns.output = normalizeOutput(structuredClone(node.defaultOutput));
+          ns.finishedAt = run.clock();
+          ns.fallback = true;
+          ns.error = errorInfo(e);
+          emit(run, { type: "node/finished", nodeId: node.id, output: ns.output, fallback: true, error: ns.error });
+          return;
+        }
+        ns.state = "failed";
+        ns.finishedAt = run.clock();
+        ns.error = errorInfo(e);
+        emit(run, { type: "node/failed", nodeId: node.id, error: ns.error });
+        failRun(run, ns.error.code, `节点 ${node.id} 失败：${ns.error.message}`, { nodeId: node.id });
+      } finally {
+        if (timer) clearTimeout(timer);
+        run.running.delete(node.id);
+        run.tokens.delete(node.id);
+      }
+    })();
+    run.running.set(node.id, { promise: p, token });
+  }
+
+  function requestHumanGate(run, node, input, token) {
+    return new Promise((resolve, reject) => {
+      run.gateSeq += 1;
+      const eventId = `${run.runId}:gate:${node.id}:${run.gateSeq}`;
+      const ns = run.state.nodes[node.id];
+      ns.state = "waiting";
+      ns.gate = {
+        eventId,
+        question: node.question ?? "",
+        ...(node.maxAsks !== undefined ? { maxAsks: node.maxAsks } : {}),
+        ...(node.requiredParams !== undefined ? { requiredParams: node.requiredParams } : {}),
+        ...(node.resumeSchema !== undefined ? { resumeSchema: node.resumeSchema } : {}),
+        input: structuredClone(input ?? {})
+      };
+      ns.waitingFor = eventId;
+      run.gateWaiters.set(eventId, {
+        eventId,
+        nodeId: node.id,
+        resolve: (data) => resolve(data),
+        reject: (err) => reject(err)
+      });
+      token.hooks.push((reason) => reject(new RuntimeError("CANCELLED", `human_gate 被取消（${reason}）`)));
+      emit(run, { type: "node/waiting", nodeId: node.id, gate: ns.gate });
+    });
+  }
+
+  // ---- system nodes ----
+  function runSystemNode(run, node) {
+    const ns = run.state.nodes[node.id];
+    ns.state = "running";
+    ns.startedAt = run.clock();
+    ns.attempts = (ns.attempts ?? 0) + 1;
+    emit(run, { type: "node/started", nodeId: node.id, kind: node.kind, impl: node.impl ?? null });
+    const collected = nodeInputs(run.state, run.ir, node.id);
+    const inputs = collected.inputs;
+    ns.inputs = structuredClone(inputs);
+    try {
+      if (node.impl === "user_input") {
+        ns.output = normalizeOutput(structuredClone(run.initialInput ?? {}));
+      } else if (isOutputNode(node)) {
+        ns.output = structuredClone(inputs);
+      } else if (node.kind === "branch") {
+        let selected = null;
+        for (const c of Array.isArray(node.cases) ? node.cases : []) {
+          if (evaluateCondition(c.condition, inputs)) {
+            selected = c.port;
+            break;
+          }
+        }
+        if (selected === null) selected = node.elsePort ?? null;
+        if (selected === null) throw new RuntimeError("BRANCH_NO_MATCH", `分支 ${node.id} 没有任何 case 命中且没有 elsePort`);
+        ns.selectedPort = selected;
+        ns.output = { [selected]: true };
+      } else if (node.kind === "join") {
+        const props = Object.keys(node.schema?.output?.properties ?? {});
+        const out = {};
+        for (const p of props) {
+          if (p in inputs) out[p] = inputs[p];
+        }
+        if (Object.keys(out).length === 0) {
+          if (props.length === 1) {
+            const values = Object.values(inputs);
+            out[props[0]] = values.length === 1 ? values[0] : structuredClone(inputs);
+          } else {
+            Object.assign(out, structuredClone(inputs));
+          }
+        }
+        ns.output = out;
+      } else {
+        throw new RuntimeError("UNSUPPORTED_SYSTEM_NODE", `节点 ${node.id} 不是系统节点，也不应由系统路径执行`);
+      }
+      ns.state = "completed";
+      ns.finishedAt = run.clock();
+      emit(run, { type: "node/finished", nodeId: node.id, output: ns.output });
+    } catch (e) {
+      ns.state = "failed";
+      ns.error = errorInfo(e);
+      ns.finishedAt = run.clock();
+      emit(run, { type: "node/failed", nodeId: node.id, error: ns.error });
+      failRun(run, ns.error.code, `节点 ${node.id} 失败：${ns.error.message}`, { nodeId: node.id });
+    }
+  }
+
+  // ---- loop actions ----
+  async function applyLoopAction(run, action) {
+    const node = run.nodeMap.get(action.controller);
+    const ns = run.state.nodes[action.controller];
+    if (!node || !ns) return;
+    if (action.type === "loop-start") {
+      ns.state = "running";
+      ns.startedAt = run.clock();
+      ns.attempts = (ns.attempts ?? 0) + 1;
+      const bodyValue = computeBodyValue(node, action.entry);
+      run.state.loops[action.controller] = { phase: "running", iteration: 1, entry: structuredClone(action.entry ?? {}), bodyValue, startedAt: run.clock() };
+      run.state.iteration = (run.state.iteration ?? 0) + 1;
+      emit(run, { type: "loop/iteration", loopId: action.loopId, nodeId: action.controller, iteration: 1 });
+      await persistCheckpoint(run, "loop-round", action.controller);
+      return;
+    }
+    if (action.type === "loop-next") {
+      if (!checkLoopBudgetBeforeRound(run, action.controller)) return;
+      const loop = run.state.loops[action.controller];
+      if (!loop) return;
+      loop.iteration = action.iteration;
+      loop.bodyValue = computeBodyValue(node, loop.entry);
+      loop.phase = "running";
+      const info = run.loopInfo.get(action.controller);
+      for (const id of info?.body ?? []) {
+        const bns = run.state.nodes[id];
+        if (!bns) continue;
+        bns.state = "idle";
+        delete bns.output;
+        delete bns.selectedPort;
+        delete bns.error;
+        delete bns.fallback;
+        delete bns.startedAt;
+        delete bns.finishedAt;
+      }
+      run.state.iteration = (run.state.iteration ?? 0) + 1;
+      emit(run, { type: "loop/iteration", loopId: action.loopId, nodeId: action.controller, iteration: action.iteration });
+      await persistCheckpoint(run, "loop-round", action.controller);
+      return;
+    }
+    if (action.type === "loop-finish") {
+      const loop = run.state.loops[action.controller];
+      const entry = loop?.entry ?? {};
+      const bodyValue = loop?.bodyValue;
+      const out = computeLoopDoneOutput(node, action.feedback, entry, bodyValue);
+      if (loop) loop.phase = "done";
+      ns.state = "completed";
+      ns.output = out;
+      ns.finishedAt = run.clock();
+      delete ns.selectedPort;
+      emit(run, { type: "loop/finished", loopId: action.loopId, nodeId: action.controller, iteration: action.iteration, output: out });
+      emit(run, { type: "node/finished", nodeId: action.controller, output: out });
+      return;
+    }
+    if (action.type === "loop-max-iterations") {
+      const info = run.loopInfo.get(action.controller);
+      failRun(run, "LOOP_MAX_ITERATIONS", `循环 ${info?.id ?? action.loopId} 达到 maxIterations=${info?.def?.maxIterations} 仍未满足终止条件`, { nodeId: action.controller, loopId: info?.id ?? action.loopId });
+      ns.state = "failed";
+      ns.error = { code: "LOOP_MAX_ITERATIONS", message: "超过最大迭代次数" };
+    }
+  }
+
+  // ---- launching ready nodes ----
+  function launchReady(run, ids) {
+    for (const id of ids) {
+      const node = run.nodeMap.get(id);
+      const ns = run.state.nodes[id];
+      if (!node || !ns || ns.state !== "idle") continue;
+      const system = node.kind === "branch" || node.kind === "join" || node.impl === "user_input" || isOutputNode(node);
+      if (system) {
+        runSystemNode(run, node);
+      } else {
+        const adapter = resolveAdapter(node, run.adapters);
+        if (!adapter) {
+          ns.state = "failed";
+          ns.error = { code: "ADAPTER_NOT_FOUND", message: `没有可处理节点 ${id} 的适配器` };
+          emit(run, { type: "node/failed", nodeId: id, error: ns.error });
+          failRun(run, "ADAPTER_NOT_FOUND", ns.error.message, { nodeId: id });
+          return false;
+        }
+        launchAdapterNode(run, node, adapter);
+      }
+    }
+    return true;
+  }
+
+  // ---- main loop ----
+  async function drive(runId) {
+    const run = getRun(runId);
+    if (run.driving) return run.drivePromise;
+    run.driving = true;
+    run.drivePromise = (async () => {
+      try {
+        while (true) {
+          if (run.state.status !== "running") break;
+          if (!checkWallBudget(run)) break;
+          const plan = next(run.state, run.ir);
+          if (plan.loopActions.length > 0) {
+            for (const action of plan.loopActions) {
+              await applyLoopAction(run, action);
+              if (run.state.status !== "running") break;
+            }
+            continue;
+          }
+          if (plan.ready.length > 0) {
+            const capacity = run.state.budget.concurrency - run.running.size;
+            if (capacity > 0) {
+              launchReady(run, plan.ready.slice(0, capacity));
+              continue;
+            }
+          }
+          if (run.running.size > 0) {
+            await Promise.race([...run.running.values()].map((r) => r.promise));
+            continue;
+          }
+          if (plan.waiting.length > 0) break; // 等待 human_gate 的 resumeGate
+          if (run.state.status !== "running") break;
+          if (plan.ready.length > 0) break; // 安全兜底：容量不可用但也没有 running（不应发生）
+          if (plan.complete) {
+            settleRun(run, "completed");
+          } else {
+            failRun(run, "NO_PROGRESS", "没有可激活的节点、没有运行中的节点、也没有等待中的 human_gate");
+          }
+          break;
+        }
+      } catch (e) {
+        if (!isTerminal(run.state.status)) failRun(run, typeof e?.code === "string" ? e.code : "RUNTIME_ERROR", String(e?.message ?? e));
+      } finally {
+        run.driving = false;
+      }
+    })();
+    return run.drivePromise;
+  }
+
+  // ---- public API ----
+  function start(ir, options = {}) {
+    const validation = validateIR(ir);
+    if (!validation.ok) {
+      const first = validation.errors[0];
+      const err = new RuntimeError(first.code, `IR 校验未通过（${validation.errors.length} 个错误）：${first.message}`, { diagnostics: validation.errors });
+      throw err;
+    }
+    const o = resolveRunOptions(options);
+    if (o.requireWired) {
+      const wiringPlan = planWiring(ir, { adapters: o.adapters, concurrency: o.lease?.concurrency ?? 4 });
+      if (!wiringPlan.canRun) {
+        const msg = wiringPlan.unwired.map((u) => `${u.nodeId}: ${u.reason}`).join("；");
+        throw new RuntimeError("UNWIRED_NODES", `存在未接线节点，拒绝启动：${msg}`, { wiringPlan });
+      }
+    }
+    const runId = newRunId();
+    const clock = () => nowMs(o.clock ?? (o.now !== undefined ? () => o.now : undefined));
+    const startedAt = clock();
+    const budget = resolveBudget(ir, { budget: o.budget, lease: o.lease });
+    const state = createInitialState(ir, { runId, budget, startedAt });
+    const loopInfo = buildLoopInfo(ir);
+    const loopDefs = new Map();
+    for (const info of loopInfo.values()) loopDefs.set(info.id, info.def);
+    const nodeLoops = new Map();
+    for (const [controller, info] of loopInfo) {
+      for (const id of info.body) {
+        if (!nodeLoops.has(id)) nodeLoops.set(id, []);
+        nodeLoops.get(id).push(info.id);
+      }
+      if (!nodeLoops.has(controller)) nodeLoops.set(controller, []);
+      nodeLoops.get(controller).push(info.id);
+    }
+    const run = {
+      runId,
+      ir,
+      state,
+      adapters: o.adapters,
+      onEvent: o.onEvent,
+      checkpointStore: o.checkpointStore,
+      clock,
+      initialInput: o.input,
+      autoRun: o.autoRun,
+      requireWired: o.requireWired,
+      nodeMap: new Map((ir.nodes ?? []).map((n) => [n.id, n])),
+      loopInfo,
+      loopDefs,
+      nodeLoops,
+      running: new Map(),
+      tokens: new Map(),
+      gateWaiters: new Map(),
+      gateSeq: 0,
+      checkpoints: [],
+      events: [],
+      driving: false,
+      drivePromise: null
+    };
+    runs.set(runId, run);
+    emit(run, { type: "run/started", manifestId: ir.manifest?.id ?? null, status: "running" });
+    if (o.autoRun) queueMicrotask(() => void drive(runId));
+    return runId;
+  }
+
+  function state(runId) {
+    return cloneState(getRun(runId).state);
+  }
+
+  function pause(runId) {
+    const run = getRun(runId);
+    if (run.state.status !== "running") return false;
+    run.state.status = "paused";
+    run.state.pausedAt = run.clock();
+    emit(run, { type: "run/paused" });
+    return true;
+  }
+
+  function resume(runId) {
+    const run = getRun(runId);
+    if (run.state.status !== "paused") return false;
+    run.state.status = "running";
+    run.state.pausedAt = null;
+    emit(run, { type: "run/resumed" });
+    if (run.autoRun) queueMicrotask(() => void drive(runId));
+    return true;
+  }
+
+  function stop(runId, { reason = "user-stop" } = {}) {
+    const run = getRun(runId);
+    if (isTerminal(run.state.status)) return cloneState(run.state);
+    cancelRunning(run, "stopped");
+    for (const ns of Object.values(run.state.nodes)) {
+      if (ns.state === "idle") ns.state = "skipped";
+    }
+    settleRun(run, "stopped", { reason });
+    return cloneState(run.state);
+  }
+
+  async function checkpoint(runId, reason = "manual") {
+    const run = getRun(runId);
+    return persistCheckpoint(run, reason);
+  }
+
+  function resumeGate(runId, { eventId, data } = {}) {
+    const run = getRun(runId);
+    if (typeof eventId !== "string" || !eventId) return { ok: false, error: { code: "GATE_EVENT_REQUIRED", message: "resumeGate 需要 eventId" } };
+    const waiter = run.gateWaiters.get(eventId);
+    if (!waiter) return { ok: false, error: { code: "GATE_NOT_FOUND", message: `没有等待中的 human_gate：${eventId}` } };
+    run.gateWaiters.delete(eventId);
+    const ns = run.state.nodes[waiter.nodeId];
+    if (ns) {
+      delete ns.gate;
+      delete ns.waitingFor;
+      ns.state = "running";
+    }
+    emit(run, { type: "gate/resumed", nodeId: waiter.nodeId, eventId });
+    waiter.resolve(data === undefined ? {} : structuredClone(data));
+    if (run.state.status === "running" && run.autoRun) queueMicrotask(() => void drive(runId));
+    return { ok: true, eventId, nodeId: waiter.nodeId };
+  }
+
+  async function step(runId) {
+    const run = getRun(runId);
+    if (isTerminal(run.state.status)) return cloneState(run.state);
+    if (run.driving) throw new RuntimeError("RUN_DRIVING", "run 正在自动推进，不能调用 step");
+    if (run.running.size > 0) throw new RuntimeError("RUN_BUSY", "还有节点在运行，不能调用 step");
+    const prevStatus = run.state.status;
+    if (prevStatus === "paused") run.state.status = "running";
+    try {
+      const plan = next(run.state, run.ir);
+      const launchedIds = [];
+      if (plan.loopActions.length > 0) {
+        await applyLoopAction(run, plan.loopActions[0]);
+      } else if (plan.ready.length > 0) {
+        const capacity = run.state.budget.concurrency;
+        const batch = plan.ready.slice(0, capacity);
+        if (!launchReady(run, batch)) return cloneState(run.state);
+        launchedIds.push(...batch);
+        // 等这一波节点离开 running（完成/失败/waiting）；human_gate 进入 waiting 也算本波结束
+        while (launchedIds.some((id) => run.state.nodes[id]?.state === "running")) await sleep(1);
+      } else if (plan.complete) {
+        settleRun(run, "completed");
+      } else if (plan.waiting.length === 0 && run.running.size === 0) {
+        failRun(run, "NO_PROGRESS", "没有可激活的节点、没有运行中的节点、也没有等待中的 human_gate");
+      }
+      if (run.state.status === "running") {
+        const after = next(run.state, run.ir);
+        if (after.loopActions.length === 0 && after.ready.length === 0 && after.running.length === 0 && after.waiting.length === 0) {
+          if (after.complete) settleRun(run, "completed");
+          else failRun(run, "NO_PROGRESS", "没有可激活的节点、没有运行中的节点、也没有等待中的 human_gate");
+        }
+      }
+    } finally {
+      if (prevStatus === "paused" && run.state.status === "running") run.state.status = "paused";
+    }
+    return cloneState(run.state);
+  }
+
+  function replay(runId, { toNode } = {}) {
+    const run = getRun(runId);
+    let idx = run.checkpoints.length - 1;
+    if (typeof toNode === "string") {
+      const at = run.checkpoints.findIndex((c) => c.state.nodes?.[toNode]?.state === "pending" || c.state.nodes?.[toNode]?.state === "idle");
+      if (at >= 0) idx = at;
+      else if (run.checkpoints.length > 0) idx = 0;
+    }
+    if (idx < 0) return { ok: true, runId, checkpointIndex: -1, reason: null, state: null, next: null, adapterCalls: 0, sideEffects: 0 };
+    const cp = run.checkpoints[idx];
+    const replayed = cloneState(cp.state);
+    replayed.status = "running";
+    delete replayed.finishedAt;
+    delete replayed.error;
+    const plan = next(replayed, run.ir);
+    return {
+      ok: true,
+      runId,
+      checkpointIndex: idx,
+      reason: cp.reason,
+      createdAt: cp.createdAt,
+      state: replayed,
+      next: plan,
+      // 重放只做规则与投影：不执行适配器、不改当前 run、不发事件
+      adapterCalls: 0,
+      sideEffects: 0
+    };
+  }
+
+  function getRunSnapshot(runId) {
+    const run = getRun(runId);
+    return { runId, state: cloneState(run.state), events: structuredClone(run.events), checkpoints: run.checkpoints.map((c) => ({ seq: c.seq, reason: c.reason, createdAt: c.createdAt, nodeId: c.nodeId ?? null })) };
+  }
+
+  function listRuns() {
+    return [...runs.keys()].sort();
+  }
+
+  return { start, pause, resume, stop, step, state, checkpoint, resumeGate, replay, listRuns, getRunSnapshot };
+}

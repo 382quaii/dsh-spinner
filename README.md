@@ -1,6 +1,6 @@
-# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）
+# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime
 
-> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，把 validate / compile / project 暴露为三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）。
+> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）；P2 交付 **`forge-runtime`**（调度器 `next(state, ir)`、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算）。
 > 纯 JavaScript（Node ≥ 20，ESM），**零运行时依赖**；不联网、不调用模型、不执行子进程、不执行 IR。
 > 单源规范：`../dsh-forge-architecture.md`（主规范）；入口清单：`../dsh-forge-P0-handoff.md`。二者冲突时以主规范为准。
 > **名称**：项目与 npm 包名是 `dsh-spinner`（2026-12-17 由 `dsh-forge` 改名；GitHub 仓库 `382quaii/dsh-spinner`）。主规范的文件名、架构层固有的 `forge-*` 包目录、`FORGE_E_*` 错误码与 CLI 命令 `forge-validate` 沿用原名，不在改名范围。
@@ -32,6 +32,14 @@ dsh-spinner/
 │  │  ├─ rules/danger.json  # 第一套真实规则：§3.5 危险动作规则库（数据驱动）
 │  │  ├─ arbitrate.js       # arbitrate(request, rules?) -> verdict
 │  │  └─ explain.js         # explain(verdict) -> string
+│  ├─ forge-runtime/        # P2：运行时（调度器 / 状态机 / 适配器 / auto-wire）
+│  │  ├─ index.js           # createRuntime + 默认单例 + 全部导出（"./runtime"）
+│  │  ├─ runtime.js         # start / pause / resume / step / stop / state / checkpoint / resumeGate / replay
+│  │  ├─ scheduler.js       # next(state, ir) 纯函数：就绪、并行、分支、join、单环、阻断
+│  │  ├─ runState.js        # 状态构造 / 预算解析 / RuntimeError
+│  │  ├─ expr.js            # 受限条件表达式求值（分支 / 循环终止）
+│  │  ├─ adapters.js        # 适配器契约 + subagent / tool / 内置 human_gate 工厂
+│  │  └─ autoWire.js        # planWiring / autoWire（不改原 IR）
 │  └─ forge-cli/
 │     └─ bin/
 │        ├─ forge-validate.js   # P0：静态校验
@@ -44,14 +52,16 @@ dsh-spinner/
 │  └─ research-brief.json
 ├─ docs/
 │  ├─ P1-decisions.md       # P1 决策记录（Q1–Q7 按默认）+ 新增字段形状
-│  └─ P1.5-DSH-wrapper.md   # P1.5：DSH 薄封装设计 / 安装 / 验证记录
-├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin）
+│  ├─ P1.5-DSH-wrapper.md   # P1.5：DSH 薄封装设计 / 安装 / 验证记录
+│  └─ P2-runtime.md         # P2：runtime 契约、调度语义、适配器、限制
+├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin；P2：p2.*）
 ├─ README.md
 ├─ P0-completion-report.md
-└─ P1-completion-report.md
+├─ P1-completion-report.md
+└─ P2-completion-report.md
 ```
 
-**P0 / P1 / P1.5 都不包含**：调度器 / runState / auto-wire（P2）、其余 5 种方言与 17 个模板（P2）、自定义方言加载器、UI / 画布 / 设置页、评测 / 漂移 / 市场、真实 runtime。P1.5 只有 DSH bundle manifest + Host 入口 + 三个只读工具（不含 systemPrompt 注入、UI 面板、自动调度）。
+**仍未包含**：其余 5 种方言与 17 个模板、自定义方言加载器、org 层、tool / http 适配器的完整实现、`contractTests` 的真实模型重跑、UI / 画布 / 设置页、评测 / 漂移 / 市场。P2 的 runtime 只做图调度与状态机：不调用模型、不起子进程（真正执行交给注入的适配器）；DSH 薄封装仍只有三个只读工具（不含 systemPrompt 注入、UI 面板、自动调度）。
 
 ---
 
@@ -335,9 +345,9 @@ console.log(explain(verdict));
 
 ## 9. 当前状态
 
-- 版本 `0.3.0`（P0 + P1 + P1.5 DSH 薄封装）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
-- 测试：212 个用例（P0 145 + P1 57 + P1.5 10）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（211 通过）。
-- P0 完成情况与规范问题清单见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11。
+- 版本 `0.4.0`（P0 + P1 + P1.5 + P2 runtime）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
+- 测试：234 个用例（P0 145 + P1 57 + P1.5 10 + P2 22）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（233 通过）。
+- P0 完成情况与规范问题清单见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11；P2 见 `P2-completion-report.md` 与 `docs/P2-runtime.md`、§12。
 
 ---
 
@@ -494,3 +504,70 @@ DSH 宿主薄封装（按 Q7 放 P1 之后）、真实 runtime / 适配器 / UI 
 ### 11.4 明确不做
 
 UI 配置面板 / 设置页、systemPrompt 注入、runtime / 适配器 / 自动调度、把工具调用写回 IR 或自动执行编译产物——这些都不属于薄封装。
+
+---
+
+## 12. P2 runtime：`forge-runtime`（v0.4.0）
+
+按主规范 §4 / §12 P2 行交付的第一个可用子集：调度器 + runState + auto-wire + `subagent` / `human_gate` 适配器 + 单环试跑与检查点。仍不调模型、不起子进程；真正执行由注入的适配器负责。详细契约见 `docs/P2-runtime.md`，验收见 `P2-completion-report.md`。
+
+### 12.1 导入
+
+```js
+import { createRuntime, createSubagentAdapter, planWiring, autoWire } from "dsh-spinner/runtime";
+// 或深导入：dsh-spinner/runtime/scheduler · /runtime/runtime · /runtime/runState · /runtime/adapters · /runtime/autoWire · /runtime/expr
+
+const rt = createRuntime();                                   // 独立实例（推荐）
+const id = rt.start(ir, { adapters: [adapter], input: { request: "..." }, lease: { concurrency: 4 } });
+```
+
+`dsh-spinner/runtime` 同时导出默认单例的便捷函数 `start / pause / resume / step / stop / state / checkpoint / resumeGate / replay / listRuns / getRunSnapshot`。
+
+### 12.2 运行时 API（主规范 §4.2）
+
+| 方法 | 说明 |
+|---|---|
+| `start(ir, options)` → `runId` | 先 `validateIR`（不通过抛 `RuntimeError`，`code` = 第一个 `FORGE_*`，`diagnostics` 带全部错误）；默认 `requireWired` 检查未接线节点（`UNWIRED_NODES`，带 `wiringPlan`）。`options`: `adapters[]`、`input`（给 `user_input`）、`lease / budget`（`tokens / cost / wallMs / concurrency`；覆盖契约预算）、`clock()` 或 `now`（可注入时钟）、`onEvent(evt)`、`checkpointStore.save(snapshot)`、`autoRun`（默认 true）、`requireWired`（默认 true） |
+| `pause(runId)` / `resume(runId)` | 暂停后不再启动新节点，运行中的适配器可完成；恢复后继续。返回 boolean（状态不对时为 false） |
+| `step(runId)` → `Promise<state>` | 只在 `autoRun:false` 时一取一用：推进一个循环动作或一波就绪节点，等这一波离开 running（human_gate 进入 waiting 也算本波结束）。自动推进中调用抛 `RUN_DRIVING`，还有节点在跑抛 `RUN_BUSY` |
+| `stop(runId, {reason})` | 向运行中适配器发取消（`token.cancel` / `AbortSignal` / 适配器 `cancel`），未启动节点记 `skipped`，状态 `stopped`；之后任何结果都不再写成功 |
+| `state(runId)` | 返回状态深拷贝（见 12.3） |
+| `checkpoint(runId, reason?)` | 手动落检查点（返回 snapshot；写入失败则中止 run：`CHECKPOINT_FAILED`） |
+| `resumeGate(runId, {eventId, data})` | 恢复等待中的 `human_gate`，`data` 成为该节点输出；空白/未知 `eventId` 返回 `{ok:false, error:{code:"GATE_EVENT_REQUIRED"/"GATE_NOT_FOUND"}}` |
+| `replay(runId, {toNode?})` | **只读重放**：从检查点取状态副本再跑 `next()`，只做规则与投影；不调适配器、不写检查点、不发事件、不改当前 run。返回 `{ok, checkpointIndex, reason, state, next, adapterCalls:0, sideEffects:0}` |
+| `getRunSnapshot(runId)` / `listRuns()` | 调试/观测：状态 + 事件 + 检查点索引 |
+
+### 12.3 状态与调度语义
+
+- **状态**：`{runId, status, startedAt, finishedAt, activeMs, nodes:{id:{state, output?, error?, inputs?, attempts?, selectedPort?, gate?, fallback?}}, loops:{controller:{phase, iteration, entry, bodyValue, startedAt}}, usage:{total:{tokens,cost,calls}, loops:{}}, budget, iteration, reason, error}`。节点状态：`idle → running → completed | failed | waiting | cancelled | skipped`。终态 `status`：`completed | failed | stopped | budget-exhausted`（终态时仍 idle 的节点统一记 `skipped`）。
+- **`next(state, ir)` 是纯函数**：节点按 id 排序、边按规范化 key 排序，因此打乱 IR 的 `nodes` / `edges` 数组得到相同决策；不修改 state / ir、不读时钟。返回 `{ready[], loopActions[], blocked[], running[], waiting[], complete}`。
+- **并行**：同一轮所有 `ready` 节点在 `concurrency`（`lease.concurrency`，默认 4）内同时启动；`usage.total.calls` 每次适配器调用 +1。
+- **输入与分支**：普通节点（atom / branch / human_gate）需要全部入边 active（`AND`）；`branch` 按 `cases` 顺序求值，第一个为真的输出端口被选中（其余端口永久 inactive），否则走 `elsePort`（无 else 且无命中 → `BRANCH_NO_MATCH` 失败）；控制边送到下游的值是 `true`。
+- **join**：`all`（默认）等全部入边 active；`any` 任一到达即启动；`quorum(n)` 至少 n 路到达即启动；`nth` / `nth(n)` 视作 quorum。被阻断的入边不计（分支未选中的端口）。
+- **循环**：`loops[]` 是唯一事实来源。`loop-start` 进入第 1 轮并落检查点；每轮 `body` 节点拿到 entry 值并重置为 idle；body 某节点完成后从 `back-edge` 回到控制器，调度器用 `termination.expression` 在作用域 `{…entry, …feedback 对象字段, feedback, iteration}` 下求值：真 → `loop-finish`（`done` 输出取 feedback 的 `done/text/result/value/merged/answer` 或标量 feedback，否则 entry）；假且未到 `maxIterations` → `loop-next`（重置 body、迭代 +1、再落检查点）；达到 `maxIterations` 仍假 → `failed / LOOP_MAX_ITERATIONS`。
+- **终止条件**：当没有 `ready`、没有循环动作、没有 running、没有 waiting、且至少一个 output 节点完成时 `complete=true` → `completed`；否则无进展 → `failed / NO_PROGRESS`（当有 `human_gate` 在等待时不判失败，等 `resumeGate`）。
+- **输出节点**：`impl=user_input` 输出 `input`；`isOutput` / `impl=output` 节点输出其全部入参；`join` 节点优先按输出 schema 同名端口取值，单输出端口时取唯一输入值（否则输入对象）；这是 P2 的最小语义（见 `docs/P2-runtime.md` §7 的已知限制）。
+
+### 12.4 适配器
+
+- **契约**：`{name?, canHandle(node) → boolean, execute(node, input, ctx) → output|Promise, cancel?(token, ctx)?}`；`output` 应为对象（标量会被包成 `{value}`）。运行时按 `adapters` 顺序取第一个 `canHandle(node)===true` 的适配器。
+- **内置工厂**：`createSubagentAdapter({run, cancel?})`（`run(node, input, ctx)` 调子代理）；`createToolAdapter({run, cancel?})`（P3 tool 适配器的最小接口占位）；内置 `human_gate` 适配器（无需用户提供）。
+- **ctx**：`{runId, nodeId, token, signal, state() → 状态副本, consume({tokens?, cost?, calls?}) → boolean, requestHumanGate(node, input), emit(evt)}`。
+- **取消**：`stop` / 预算耗尽触发 `token.cancel(reason)` → `AbortSignal` abort、适配器 `cancel(token, ctx)`、等待中的 gate reject；之后适配器即使正常返回，节点也只记 `cancelled` / `failed`，不写成功。
+- **失败处理**：节点抛错且 `onError === "default"` 且有 `defaultOutput` → 节点 `completed` + `fallback:true`，`error` 保留原因，图继续；否则节点 `failed`、run `failed`（`error.code` 取异常 `code` 或 `ADAPTER_FAILED`）。`bounds.timeoutMs` 生效（超时 `TIMEOUT` 并按上一条处理）；`bounds.retries` P2 尚未实现。
+- **human_gate**：节点进入 `waiting`，`state.nodes[id].gate = {eventId, question, maxAsks?, requiredParams?, resumeSchema?, input}`，并发 `node/waiting` 事件；`resumeGate(runId, {eventId, data})` 后节点以 `data` 为输出继续。等待期间 `pause` 仍生效：gate 恢复只让该节点完成，不会越权启动后继节点；`resume(runId)` 后继续。
+
+### 12.5 预算与检查点
+
+- **总预算**：`contract.budget` 可用 `options.budget` / `options.lease` 覆盖；`ctx.consume({tokens, cost})` 累加 `usage.total` 与所属循环的 `usage.loops[loop.id]`；总量超限 → `budget-exhausted`（`error:{code:"BUDGET_EXHAUSTED", resource:"tokens"|"cost"}`），正在运行的适配器被取消，超限节点不计成功，未启动节点 `skipped`。`clock() - startedAt >= wallMs` 也同样中止（`resource:"wallMs"`）。
+- **循环独立预算**：`loops[i].budget.tokens / cost / wallMs` 单独判定（`resource:"loop-tokens" | "loop-cost" | "loop-wallMs"`）；总预算不超但循环预算超 → 只停这个 run。
+- **检查点**：`loop-start` / `loop-next` 每轮自动落一次（`reason:"loop-round"`），手动 `checkpoint(runId, reason)` 可另落；快照为 JSON 可序列化的 `{schemaVersion:1, runId, seq, reason, nodeId?, createdAt, state}`，传给 `checkpointStore.save(snapshot)`；写入抛错 → `failed / CHECKPOINT_FAILED`，不执行后续节点。`replay` 只从内存里已保存的检查点做无副作用投影。
+
+### 12.6 auto-wire
+
+- `planWiring(ir, {adapters, concurrency?})` → `{ir, nodes[], unwired[], conflicts[], candidates[], audit[], runtimeNodes[], summary, canRun}`。按 kind/impl 推荐适配器（`atom impl=subagent` → subagent；`human_gate` → 内置 human_gate；`user_input / output / branch / join / loop` → runtime 系统节点）；没有对应适配器的节点进 `unwired`；缺失的输入端口按「同名输出端口」找候选：唯一候选给 `suggested`，多个候选进 `conflicts`（需人工选），**不自动加边、不改 inputMapping**。
+- `autoWire(ir, {adapters})` → `{ir（副本）, wiringPlan, audit}`：只做「缺失 impl 的推荐填充」（`kind=llm → subagent`、`tool → tool`、`http → http`，或 atom 带 `adapterKind`）；不修改入参、不自动接线。`runtime.start` 的 `requireWired` 默认复用 `planWiring`。
+
+### 12.7 P2 测试
+
+`test/p2.runtime.test.js`（9）、`test/p2.loop.test.js`（6）、`test/p2.human-gate-e2e.test.js`（2）、`test/p2.autowire.test.js`（5），共 22 项，全部确定性、无模型、无网络。详见 `P2-completion-report.md`。
