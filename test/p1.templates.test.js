@@ -19,9 +19,9 @@ const fixture = (name) => read(`fixtures/${name}.json`);
 const NOW = "2026-12-18T00:00:00.000Z";
 const TEMPLATES = ["feature-slice", "repair-review-merge", "research-brief"];
 const GOLDEN = {
-  "feature-slice": "sha256:ef2f77e891bad4e2fd4d63c7ec4883923f839a40ee63571b8a3625621b36cf7d",
-  "repair-review-merge": "sha256:2ebb9d2e78c41a302168fe20c214bd8d953456e0755ce810ada88e29175f7e0a",
-  "research-brief": "sha256:59a1f864f7d902beab1e2798d0bab6feaf70d2286a7134e5d24a90fe8ba27c19"
+  "feature-slice": "sha256:edbf853d46a7ac5d6acfce4c7b42a3fae9f17dd56589b64195ad09f81e544d73",
+  "repair-review-merge": "sha256:5a965f27926efc55743a673a6269b5010d2f05f34b40481d6202390ec7d152b3",
+  "research-brief": "sha256:4a99f1ef5d51cf170253273cd985cb7ce9af990003a168f78f0d022783602ca4"
 };
 const gateCodes = (errors) => errors.map((e) => e.code);
 

@@ -2,6 +2,7 @@
 
 - **日期**：2026-12-18
 - **版本**：`0.4.0`（P0 + P1 + P1.5 + P2 runtime）
+- **后续**：P3a（`0.5.0`）已解决 §4 第 3、7 条遗留：join `outputMapping` 对齐 + 完整 `tool` / `http` 适配器，另修正超时被误记 cancelled；见 `docs/P3-align-adapters.md` 与 `P3a-completion-report.md`。
 - **仓库**：`382quaii/dsh-spinner`；本地 `D:\86135\Documents\dsh\workspace\dsh-spinner`
 - **依据**：主规范 §4（runtime 公开契约、调度语义、auto-wire、§4.6 验收）/ §12 P2 行；`dsh-spinner-P1-plan.md` §9 P2 轮廓。
 - **本轮范围**：交付 P2 的 **runtime 子集**（`packages/forge-runtime/`）：调度器、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算。

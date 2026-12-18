@@ -1,7 +1,7 @@
 {
   "name": "dsh-spinner",
-  "version": "0.4.0",
-  "description": "dsh-spinner：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 三方言编译器 / 投影 / 三个启动模板 + DSH Host 薄封装 + P2 forge-runtime（调度器 / runState / auto-wire / subagent 与 human_gate 适配器 / 单环）",
+  "version": "0.5.0",
+  "description": "dsh-spinner：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 三方言编译器 / 投影 / 启动模板 + DSH Host 薄封装 + P2/P3a forge-runtime（调度器 / runState / auto-wire / subagent、human_gate、tool、http 适配器 / 单环 / join outputMapping）",
   "repository": {
     "type": "git",
     "url": "https://github.com/382quaii/dsh-spinner.git"
@@ -35,6 +35,7 @@
     "./runtime/adapters": "./packages/forge-runtime/adapters.js",
     "./runtime/autoWire": "./packages/forge-runtime/autoWire.js",
     "./runtime/expr": "./packages/forge-runtime/expr.js",
+    "./runtime/mapping": "./packages/forge-runtime/mapping.js",
     "./templates/*": "./templates/*",
     "./plugin": "./src/dsh/plugin.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
@@ -51,7 +52,8 @@
     "README.md",
     "P0-completion-report.md",
     "P1-completion-report.md",
-    "P2-completion-report.md"
+    "P2-completion-report.md",
+    "P3a-completion-report.md"
   ],
   "dsh": {
     "bundle": {

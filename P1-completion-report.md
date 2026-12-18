@@ -3,6 +3,7 @@
 - **日期**：2026-12-18
 - **版本**：`0.2.0`（P0 + P1）
 - **后续**：同日已加 P1.5 DSH Host 薄封装（`0.3.0`，见 `docs/P1.5-DSH-wrapper.md` 与 README §11）。
+- **再后续**：P3a（`0.5.0`）把 join 的 `outputMapping` 纳入契约边界并更新模板/黄金哈希；本文中的模板哈希与 token 估算为 P1 快照，当前值见 README §10.6 / §13 与 `P3a-completion-report.md`。
 - **仓库**：`382quaii/dsh-spinner`（本地 `D:\86135\Documents\dsh\workspace\dsh-spinner`）
 - **依据**：`../dsh-forge-architecture.md` §5（方言）/ §7（模板）/ §11.1、§11.3 / §12 / §13.1 决定 43；`../dsh-spinner-P1-plan.md`；`docs/P1-decisions.md`（Q1–Q7 全部按默认，用户 2026-12-17 确认、2026-12-18 指示开工）。
 - **范围**：P1 = 契约哈希 + 三方言编译器 + 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁（另含 Q7 之前不做的 DSH 薄封装；见 §5）。

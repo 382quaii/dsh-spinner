@@ -295,6 +295,9 @@ test("真实模板试跑（无需模型）：feature-slice 验收通过 → merg
   assert.equal(s.nodes.merge.state, "completed");
   assert.equal(s.nodes.report.output.text, "MERGED-OK");
   assert.ok(pass.called.includes("merge"));
+  assert.equal(s.nodes.merge.output.merged, undefined);
+  assert.equal(s.nodes.merge.output.merge_result, "MERGED-OK");
+  assert.deepEqual(s.nodes.final_join.output, { final_text: "MERGED-OK" });
 
   const fail = mk(false);
   const id2 = rt.start(fail.ir, { adapters: [fail.adapter], input: { request: "add feature" }, lease: { concurrency: 4 } });
@@ -305,7 +308,8 @@ test("真实模板试跑（无需模型）：feature-slice 验收通过 → merg
   assert.equal(s.nodes.merge.state, "skipped");
   assert.equal(fail.called.includes("merge"), false, "验收失败时 merge 适配器绝不能被调用");
   assert.equal(s.nodes.final_join.state, "completed");
-  assert.equal(s.nodes.report.output.text, true); // acceptance_failed 控制边 true 作为最终原因输出
+  assert.deepEqual(s.nodes.final_join.output, { final_text: "未交付：契约缺失或验收未通过" }); // 显式 outputMapping 给出可读原因
+  assert.equal(s.nodes.report.output.text, "未交付：契约缺失或验收未通过");
 });
 
 test("验收补充：静态死锁在 start 前被拒绝（FORGE_E_DEADLOCK）；并行耗时≈最慢节点而非串行求和", async () => {

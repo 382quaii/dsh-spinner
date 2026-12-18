@@ -6,15 +6,18 @@ export { evaluateCondition } from "./expr.js";
 export {
   createSubagentAdapter,
   createToolAdapter,
+  createHttpAdapter,
   createHumanGateAdapter,
   normalizeAdapters,
   resolveAdapter,
   recommendedAdapterKind,
   isSystemNode,
+  resolveToolName,
   ADAPTER_KIND_BY_IMPL,
   ADAPTER_KIND_BY_NODE_KIND
 } from "./adapters.js";
 export { planWiring, autoWire } from "./autoWire.js";
+export { evaluateOutputMapping, evaluateExpression, stableKey, MappingError } from "./mapping.js";
 
 import { createRuntime } from "./runtime.js";
 

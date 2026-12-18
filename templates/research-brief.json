@@ -144,6 +144,7 @@
       "label": "汇合并去重来源",
       "kind": "join",
       "join": { "strategy": "all" },
+      "outputMapping": { "merged": { "concat": ["docs", "web"], "unique": true }, "source_count": { "length": { "concat": ["docs", "web"], "unique": true } } },
       "schema": {
         "input": { "type": "object", "properties": { "docs": { "type": "array" }, "web": { "type": "array" } }, "required": ["docs", "web"] },
         "output": { "type": "object", "properties": { "merged": { "type": "array" }, "source_count": { "type": "number" } }, "required": ["merged", "source_count"] }
@@ -185,6 +186,7 @@
       "label": "首轮证据直接通过",
       "kind": "join",
       "join": { "strategy": "all" },
+      "outputMapping": { "combined": { "from": "merged" }, "rounds": { "const": 1 } },
       "schema": {
         "input": { "type": "object", "properties": { "merged": { "type": "array" }, "clean_signal": { "type": "string" } }, "required": ["merged", "clean_signal"] },
         "output": { "type": "object", "properties": { "combined": { "type": "array" }, "rounds": { "type": "number" } }, "required": ["combined", "rounds"] }
@@ -230,6 +232,7 @@
       "label": "合并补充证据",
       "kind": "join",
       "join": { "strategy": "all" },
+      "outputMapping": { "combined": { "concat": ["first_pass", "extra_sources"], "unique": true }, "rounds": { "const": 2 } },
       "schema": {
         "input": { "type": "object", "properties": { "first_pass": { "type": "array" }, "extra_sources": { "type": "array" }, "gap_notes": { "type": "string" } }, "required": ["first_pass", "extra_sources", "gap_notes"] },
         "output": { "type": "object", "properties": { "combined": { "type": "array" }, "rounds": { "type": "number" } }, "required": ["combined", "rounds"] }
@@ -240,8 +243,9 @@
       "label": "汇合两路证据集合",
       "kind": "join",
       "join": { "strategy": "any" },
+      "outputMapping": { "combined": { "coalesce": ["clean_combined", "followup_combined"] }, "rounds": { "coalesce": ["clean_rounds", "followup_rounds"] } },
       "schema": {
-        "input": { "type": "object", "properties": { "clean_combined": { "type": "array" }, "followup_combined": { "type": "array" } }, "required": ["clean_combined", "followup_combined"] },
+        "input": { "type": "object", "properties": { "clean_combined": { "type": "array" }, "followup_combined": { "type": "array" }, "clean_rounds": { "type": "number" }, "followup_rounds": { "type": "number" } }, "required": ["clean_combined", "followup_combined"] },
         "output": { "type": "object", "properties": { "combined": { "type": "array" }, "rounds": { "type": "number" } }, "required": ["combined", "rounds"] }
       }
     },
@@ -312,6 +316,7 @@
       "label": "汇合裁决结论",
       "kind": "join",
       "join": { "strategy": "any" },
+      "outputMapping": { "review_note": { "coalesce": ["review_done"], "default": "无冲突：无需人工裁决" } },
       "schema": {
         "input": { "type": "object", "properties": { "clean_signal": { "type": "string" }, "review_done": { "type": "string" } }, "required": ["clean_signal", "review_done"] },
         "output": { "type": "object", "properties": { "review_note": { "type": "string" } }, "required": ["review_note"] }
@@ -368,6 +373,8 @@
     { "id": "e-assess-followup-merge", "from": { "node": "assess_gaps", "port": "gap_notes" }, "to": { "node": "followup_merge", "port": "gap_notes" }, "kind": "data", "data": { "type": "string" } },
     { "id": "e-clean-evidence", "from": { "node": "clean_gate", "port": "combined" }, "to": { "node": "evidence_join", "port": "clean_combined" }, "kind": "data", "data": { "type": "array" } },
     { "id": "e-followup-evidence", "from": { "node": "followup_merge", "port": "combined" }, "to": { "node": "evidence_join", "port": "followup_combined" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-clean-rounds", "from": { "node": "clean_gate", "port": "rounds" }, "to": { "node": "evidence_join", "port": "clean_rounds" }, "kind": "data", "data": { "type": "number" } },
+    { "id": "e-followup-rounds", "from": { "node": "followup_merge", "port": "rounds" }, "to": { "node": "evidence_join", "port": "followup_rounds" }, "kind": "data", "data": { "type": "number" } },
     { "id": "e-evidence-claims", "from": { "node": "evidence_join", "port": "combined" }, "to": { "node": "extract_claims", "port": "combined" }, "kind": "data", "data": { "type": "array" } },
     { "id": "e-evidence-claims-rounds", "from": { "node": "evidence_join", "port": "rounds" }, "to": { "node": "extract_claims", "port": "rounds" }, "kind": "data", "data": { "type": "number" } },
     { "id": "e-start-claims", "from": { "node": "start", "port": "question" }, "to": { "node": "extract_claims", "port": "question" }, "kind": "data", "data": { "type": "string" } },

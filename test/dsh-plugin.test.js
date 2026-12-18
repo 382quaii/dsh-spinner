@@ -15,9 +15,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(root, rel), "utf8"));
 const NOW = "2026-12-18T00:00:00.000Z";
 const GOLDEN = {
-  "feature-slice": "sha256:ef2f77e891bad4e2fd4d63c7ec4883923f839a40ee63571b8a3625621b36cf7d",
-  "repair-review-merge": "sha256:2ebb9d2e78c41a302168fe20c214bd8d953456e0755ce810ada88e29175f7e0a",
-  "research-brief": "sha256:59a1f864f7d902beab1e2798d0bab6feaf70d2286a7134e5d24a90fe8ba27c19"
+  "feature-slice": "sha256:edbf853d46a7ac5d6acfce4c7b42a3fae9f17dd56589b64195ad09f81e544d73",
+  "repair-review-merge": "sha256:5a965f27926efc55743a673a6269b5010d2f05f34b40481d6202390ec7d152b3",
+  "research-brief": "sha256:4a99f1ef5d51cf170253273cd985cb7ce9af990003a168f78f0d022783602ca4"
 };
 
 function makeCtx() {
@@ -63,7 +63,7 @@ const getDef = (defs, name) => defs.find((d) => d.name === name);
 test("bundle manifest 与包根入口：dsh.bundle.patch 指向 cordis.patch.yml，main/exports 指向 index.js，引用文件都存在", () => {
   const pj = readJson("package.json");
   assert.equal(pj.name, "dsh-spinner");
-  assert.equal(pj.version, "0.4.0");
+  assert.equal(pj.version, "0.5.0");
   assert.equal(pj.main, "./index.js");
   assert.equal(pj.exports["."], "./index.js");
   assert.equal(pj.exports["./validate"], "./packages/core-contracts/validate.js");
@@ -93,7 +93,7 @@ test("包根导出：保留库 API 的命名导出，并新增 DSH 插件需要�
   for (const fn of ["validateIR", "validateTemplate", "compile", "compileAll", "contractHash", "projectForm", "projectTextDag", "toMermaid", "canonicalJson"]) {
     assert.equal(typeof pkg[fn], "function", `根入口应导出 ${fn}`);
   }
-  assert.equal(pkg.PLUGIN_VERSION, "0.4.0");
+  assert.equal(pkg.PLUGIN_VERSION, "0.5.0");
   assert.equal(pkg.default, undefined, "根出口不再默认导出 validateIR（避免被宿主误当作插件函数）；请从 dsh-spinner/validate 默认导入");
   assert.deepEqual([...TOOL_NAMES], ["spinner_validate", "spinner_compile", "spinner_project"]);
   assert.deepEqual([...STARTER_TEMPLATES], ["feature-slice", "repair-review-merge", "research-brief"]);

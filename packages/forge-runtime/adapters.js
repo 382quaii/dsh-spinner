@@ -89,22 +89,234 @@ export function createSubagentAdapter({ run, cancel, name = "subagent" } = {}) {
   };
 }
 
+function adapterError(code, message, extra = {}) {
+  const e = new Error(message);
+  e.code = code;
+  Object.assign(e, extra);
+  return e;
+}
+
+function canHandleSafely(fn, node) {
+  try {
+    return fn(node) === true;
+  } catch {
+    return false;
+  }
+}
+
+function isPlainObject(v) {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+/** 从节点声明里解析要调用的工具名：node.tool / node.toolName / node.params.tool / node.params.name。 */
+export function resolveToolName(node) {
+  const candidates = [node?.tool, node?.toolName, node?.params?.tool, node?.params?.name];
+  for (const c of candidates) if (typeof c === "string" && c.trim().length > 0) return c.trim();
+  return null;
+}
+
 /**
- * tool 适配器工厂（P3 的完整 tool 适配器先用这个最小版本；P2 只把接口留在契约里）。
+ * tool 适配器（P3 完整版）：把节点调用委托给注入的 DSH 工具执行函数。
+ *   createToolAdapter({ invoke: async (toolName, args, ctx) => result })
+ * 兼容旧的最小工厂：createToolAdapter({ run: async (node, input, ctx) => result })。
+ * 工具名：node.tool / node.toolName / node.params.tool / node.params.name；调用参数：node.toolArgs / node.arguments，否则整个 input。
+ * 取消：运行时 abort ctx.signal / 调用本适配器 cancel(token, ctx)（会转发给注入的 cancel）。真实的 DSH 工具调用实现负责响应 ctx.signal。
  */
-export function createToolAdapter({ run, cancel, name = "tool" } = {}) {
-  if (typeof run !== "function") throw new TypeError("createToolAdapter: 需要 run(node, input, ctx) 函数");
+export function createToolAdapter({ invoke, run, cancel, canHandle, name = "tool" } = {}) {
+  const invokeFn = typeof invoke === "function" ? invoke : null;
+  const runFn = typeof run === "function" ? run : null;
+  if (!invokeFn && !runFn) throw new TypeError("createToolAdapter: 需要 invoke(toolName, args, ctx) 或 run(node, input, ctx) 函数");
+  const defaultMatch = (node) => node?.impl === "tool" || node?.kind === "tool";
+  const match = typeof canHandle === "function" ? canHandle : defaultMatch;
   return {
     name,
     canHandle(node) {
-      return node?.impl === "tool" || node?.kind === "tool";
+      return canHandleSafely(match, node);
     },
     async execute(node, input, ctx) {
-      const result = await run(node, input, ctx);
+      if (runFn && !invokeFn) {
+        // 旧式：run(node, input, ctx)
+        const result = await runFn(node, input, ctx);
+        return result === undefined ? {} : result;
+      }
+      const toolName = resolveToolName(node);
+      if (!toolName) {
+        throw adapterError("TOOL_NAME_MISSING", `tool 节点 ${node?.id ?? "?"} 缺少工具名：请在 node.tool / node.toolName / node.params.tool 中声明`);
+      }
+      const args = node?.toolArgs !== undefined ? node.toolArgs : node?.arguments !== undefined ? node.arguments : input ?? {};
+      const result = await invokeFn(toolName, args, { ...(ctx ?? {}), node, input, signal: ctx?.signal, token: ctx?.token });
       return result === undefined ? {} : result;
     },
     cancel(token, ctx) {
       if (typeof cancel === "function") cancel(token, ctx);
+    }
+  };
+}
+
+function getInput(input, key) {
+  if (!isPlainObject(input)) return undefined;
+  return input[key];
+}
+
+function interpolateUrl(template, input) {
+  return String(template).replace(/\{\{\s*([A-Za-z0-9_][A-Za-z0-9_.-]*)\s*\}\}/g, (_m, key) => {
+    const val = getInput(input, key);
+    return encodeURIComponent(val === undefined || val === null ? "" : String(val));
+  });
+}
+
+function headersToObject(headers) {
+  const out = {};
+  if (!headers) return out;
+  if (typeof headers.forEach === "function") {
+    headers.forEach((value, key) => {
+      out[String(key).toLowerCase()] = String(value);
+    });
+    return out;
+  }
+  if (typeof headers === "object") {
+    for (const [k, v] of Object.entries(headers)) if (v !== undefined) out[k.toLowerCase()] = String(v);
+  }
+  return out;
+}
+
+function pickHttpConfig(node) {
+  if (isPlainObject(node?.http)) return node.http;
+  if (isPlainObject(node?.request)) return node.request;
+  if (isPlainObject(node?.config?.http)) return node.config.http;
+  return {};
+}
+
+/**
+ * http 适配器（P3 完整版）：用注入的 fetchImpl（默认 globalThis.fetch）发请求；网络只在 execute 时发生。
+ *
+ * 每节点配置：node.http（或 node.request）= {
+ *   method?: "GET"|"POST"|...（默认 GET）,
+ *   url: string（必填；可为 {{输入端口}} 模板，替换时 URL 编码）,
+ *   query?: { key: value | value[] }（或 queryFrom?: "<输入端口>"，取该输入对象）,
+ *   headers?: { ... },
+ *   bodyFrom?: "<输入端口>"（取该输入作 body）| body?: 任意 JSON 值（对象会自动 JSON 序列化并补 content-type）,
+ *   responseType?: "auto"|"json"|"text"（默认 auto：content-type 含 json 或可解析 JSON 时给 body 对象 + json 字段，否则文本）,
+ *   throwOnError?: boolean（默认 true：非 2xx 抛 HTTP_ERROR，带 status/response）,
+ *   redirect?: RequestRedirect
+ * }
+ * 返回（节点输出对象）：{ status, ok, headers, body, json? , text? }。
+ * 取消：ctx.signal 透传给 fetch（运行时 stop / timeout / 预算耗尽 abort 它）；不额外缓存或重试。
+ * 错误码：HTTP_FETCH_UNAVAILABLE / HTTP_URL_MISSING / HTTP_URL_INVALID / HTTP_NETWORK / HTTP_ERROR / HTTP_INVALID_JSON / HTTP_BODY_READ_FAILED。
+ */
+export function createHttpAdapter({ fetchImpl, fetch: fetchOption, name = "http", canHandle, defaultHeaders, throwOnError = true } = {}) {
+  const doFetch = typeof fetchImpl === "function" ? fetchImpl : typeof fetchOption === "function" ? fetchOption : typeof globalThis.fetch === "function" ? (...args) => globalThis.fetch(...args) : null;
+  const defaultMatch = (node) => node?.impl === "http" || node?.kind === "http" || isPlainObject(node?.http);
+  const match = typeof canHandle === "function" ? canHandle : defaultMatch;
+  return {
+    name,
+    canHandle(node) {
+      return canHandleSafely(match, node);
+    },
+    async execute(node, input, ctx) {
+      const cfg = pickHttpConfig(node);
+      if (!doFetch) throw adapterError("HTTP_FETCH_UNAVAILABLE", "当前环境没有可用的 fetch：请通过 createHttpAdapter({ fetchImpl }) 注入");
+      let rawUrl = cfg.url;
+      if ((typeof rawUrl !== "string" || rawUrl.trim() === "") && typeof input?.url === "string") rawUrl = input.url;
+      if (typeof rawUrl !== "string" || rawUrl.trim() === "") throw adapterError("HTTP_URL_MISSING", `http 节点 ${node?.id ?? "?"} 缺少 url（node.http.url 或输入 url）`);
+      let url;
+      try {
+        url = new URL(interpolateUrl(rawUrl.trim(), input));
+      } catch (e) {
+        throw adapterError("HTTP_URL_INVALID", `http 节点 ${node?.id ?? "?"} 的 url 不合法：${rawUrl}`);
+      }
+      const method = String(cfg.method ?? "GET").toUpperCase();
+      const query = cfg.queryFrom ? getInput(input, cfg.queryFrom) : cfg.query;
+      if (query !== undefined && query !== null) {
+        if (!isPlainObject(query)) throw adapterError("HTTP_QUERY_INVALID", `http 节点 ${node?.id ?? "?"} 的 query 必须是对象`);
+        for (const [k, v] of Object.entries(query)) {
+          if (v === undefined || v === null) continue;
+          const values = Array.isArray(v) ? v : [v];
+          for (const item of values) {
+            if (item === undefined || item === null) continue;
+            url.searchParams.append(k, typeof item === "object" ? JSON.stringify(item) : String(item));
+          }
+        }
+      }
+      const headers = {};
+      for (const [k, v] of Object.entries({ ...(defaultHeaders ?? {}), ...(cfg.headers ?? {}) })) {
+        if (v !== undefined && v !== null) headers[k.toLowerCase()] = String(v);
+      }
+      let body;
+      let bodyIsRaw = false;
+      if (method !== "GET" && method !== "HEAD") {
+        let raw;
+        let hasRaw = false;
+        if (typeof cfg.bodyFrom === "string" && cfg.bodyFrom.length > 0) {
+          raw = getInput(input, cfg.bodyFrom);
+          hasRaw = raw !== undefined;
+        } else if (Object.hasOwn(cfg, "body")) {
+          raw = cfg.body;
+          hasRaw = raw !== undefined;
+          bodyIsRaw = true;
+        } else if (isPlainObject(input) && Object.hasOwn(input, "body")) {
+          raw = input.body;
+          hasRaw = raw !== undefined;
+        }
+        if (hasRaw) {
+          if (typeof raw === "string" && bodyIsRaw) {
+            body = raw;
+          } else if (typeof raw === "string") {
+            body = raw;
+          } else {
+            body = JSON.stringify(raw);
+            if (!Object.hasOwn(headers, "content-type")) headers["content-type"] = "application/json";
+          }
+        }
+      }
+      if (!Object.hasOwn(headers, "accept")) headers.accept = cfg.responseType === "text" ? "text/plain" : "application/json";
+      const init = { method, headers, ...(body !== undefined ? { body } : {}), ...(ctx?.signal ? { signal: ctx.signal } : {}), ...(cfg.redirect ? { redirect: cfg.redirect } : {}) };
+      let res;
+      try {
+        res = await doFetch(url.toString(), init);
+      } catch (e) {
+        if (e?.name === "AbortError" || ctx?.signal?.aborted) throw adapterError("HTTP_ABORTED", "HTTP 请求被取消", { aborted: true });
+        throw adapterError("HTTP_NETWORK", `HTTP 请求失败：${e?.message ?? e}`, { cause: e });
+      }
+      const status = Number(res?.status ?? 0);
+      const ok = typeof res?.ok === "boolean" ? res.ok : status >= 200 && status < 300;
+      const responseHeaders = headersToObject(res?.headers);
+      let text = "";
+      try {
+        if (typeof res?.text === "function") text = await res.text();
+        else if (typeof res?.body === "string") text = res.body;
+      } catch (e) {
+        throw adapterError("HTTP_BODY_READ_FAILED", `读取 HTTP 响应体失败：${e?.message ?? e}`);
+      }
+      const responseType = cfg.responseType ?? "auto";
+      const contentType = responseHeaders["content-type"] ?? "";
+      let parsedJson;
+      let isJson = false;
+      if (responseType !== "text" && text.trim() !== "") {
+        if (responseType === "json" || responseType === "auto") {
+          try {
+            parsedJson = JSON.parse(text);
+            isJson = true;
+          } catch (e) {
+            if (responseType === "json") throw adapterError("HTTP_INVALID_JSON", `HTTP 响应不是合法 JSON：${e?.message ?? e}`, { status });
+          }
+        }
+      }
+      void contentType;
+      const result = { status, ok, headers: responseHeaders };
+      if (isJson) {
+        result.body = parsedJson;
+        result.json = parsedJson;
+      } else {
+        result.body = text;
+        result.text = text;
+      }
+      const shouldThrow = cfg.throwOnError !== undefined ? cfg.throwOnError === true : throwOnError === true;
+      if (!ok && shouldThrow) throw adapterError("HTTP_ERROR", `HTTP ${status}：请求未成功`, { status, response: result, responseBody: result.body });
+      return result;
+    },
+    cancel() {
+      // fetch 的取消由 ctx.signal（运行时 token.cancel 触发 abort）完成
     }
   };
 }

@@ -8,6 +8,7 @@ import { evaluateCondition } from "./expr.js";
 import { createInitialState, cloneState, resolveBudget, nowMs, RuntimeError, isTerminal } from "./runState.js";
 import { normalizeAdapters, resolveAdapter, createHumanGateAdapter } from "./adapters.js";
 import { planWiring } from "./autoWire.js";
+import { evaluateOutputMapping } from "./mapping.js";
 
 let SEQ = 0;
 
@@ -364,7 +365,9 @@ export function createRuntime(defaults = {}) {
           emit(run, { type: "node/failed", nodeId: node.id, error: ns.error });
           return;
         }
-        if (run.state.status === "stopped" || token.cancelled) {
+        // 超时（cancelReason="timeout"）不是外部取消：交给下面的 onError/失败分支处理（TIMEOUT）
+        const cancelledByCaller = run.state.status === "stopped" || (token.cancelled && token.cancelReason !== "timeout");
+        if (cancelledByCaller) {
           ns.state = "cancelled";
           ns.finishedAt = run.clock();
           emit(run, { type: "node/cancelled", nodeId: node.id, reason: token.cancelReason ?? "cancelled" });
@@ -448,20 +451,34 @@ export function createRuntime(defaults = {}) {
         ns.selectedPort = selected;
         ns.output = { [selected]: true };
       } else if (node.kind === "join") {
-        const props = Object.keys(node.schema?.output?.properties ?? {});
-        const out = {};
-        for (const p of props) {
-          if (p in inputs) out[p] = inputs[p];
-        }
-        if (Object.keys(out).length === 0) {
-          if (props.length === 1) {
-            const values = Object.values(inputs);
-            out[props[0]] = values.length === 1 ? values[0] : structuredClone(inputs);
-          } else {
-            Object.assign(out, structuredClone(inputs));
+        if (node.outputMapping !== undefined) {
+          // 显式映射优先：键必须是输出端口，表达式非法 → 节点失败 JOIN_MAPPING_INVALID（不静默产出 undefined）
+          const props = Object.keys(node.schema?.output?.properties ?? {});
+          const mappingKeys = node.outputMapping && typeof node.outputMapping === "object" ? Object.keys(node.outputMapping) : [];
+          if (props.length > 0) {
+            const unknown = mappingKeys.filter((k) => !props.includes(k));
+            if (unknown.length > 0) throw new RuntimeError("JOIN_MAPPING_INVALID", `节点 ${node.id} 的 outputMapping 含未声明的输出端口：${unknown.join("、")}`);
+            const missing = props.filter((p) => !mappingKeys.includes(p));
+            if (missing.length > 0) throw new RuntimeError("JOIN_MAPPING_INVALID", `节点 ${node.id} 的 outputMapping 缺少输出端口：${missing.join("、")}`);
           }
+          ns.output = evaluateOutputMapping(node.outputMapping, inputs);
+        } else {
+          // 兜底最小语义（兼容无 outputMapping 的旧 IR / fixtures）
+          const props = Object.keys(node.schema?.output?.properties ?? {});
+          const out = {};
+          for (const p of props) {
+            if (p in inputs) out[p] = inputs[p];
+          }
+          if (Object.keys(out).length === 0) {
+            if (props.length === 1) {
+              const values = Object.values(inputs);
+              out[props[0]] = values.length === 1 ? values[0] : structuredClone(inputs);
+            } else {
+              Object.assign(out, structuredClone(inputs));
+            }
+          }
+          ns.output = out;
         }
-        ns.output = out;
       } else {
         throw new RuntimeError("UNSUPPORTED_SYSTEM_NODE", `节点 ${node.id} 不是系统节点，也不应由系统路径执行`);
       }

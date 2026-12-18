@@ -57,11 +57,11 @@ test("contractCore：contract 全量（去掉 contractTests）+ 节点边界字�
 
 test("契约哈希：黄金值固定（valid-minimal / valid-loop / 三个模板）", () => {
   const goldens = {
-    "fixtures/valid-minimal.json": "sha256:6594f33acc66d034db1969a4832380b217365a1bc423ea4e0e4a5967ee894884",
+    "fixtures/valid-minimal.json": "sha256:3ed5c0fa92c80a9fc5c15c2faaf4cad102481641dc88b721aba735f7ad32400a",
     "fixtures/valid-loop.json": "sha256:8b860fa7118ac0a575f9b7fb0c626e5af9444c24936b835755ada8ebcf0d4af5",
-    "templates/feature-slice.json": "sha256:ef2f77e891bad4e2fd4d63c7ec4883923f839a40ee63571b8a3625621b36cf7d",
-    "templates/repair-review-merge.json": "sha256:2ebb9d2e78c41a302168fe20c214bd8d953456e0755ce810ada88e29175f7e0a",
-    "templates/research-brief.json": "sha256:59a1f864f7d902beab1e2798d0bab6feaf70d2286a7134e5d24a90fe8ba27c19"
+    "templates/feature-slice.json": "sha256:edbf853d46a7ac5d6acfce4c7b42a3fae9f17dd56589b64195ad09f81e544d73",
+    "templates/repair-review-merge.json": "sha256:5a965f27926efc55743a673a6269b5010d2f05f34b40481d6202390ec7d152b3",
+    "templates/research-brief.json": "sha256:4a99f1ef5d51cf170253273cd985cb7ce9af990003a168f78f0d022783602ca4"
   };
   for (const [rel, expected] of Object.entries(goldens)) {
     const h = contractHash(load(rel));

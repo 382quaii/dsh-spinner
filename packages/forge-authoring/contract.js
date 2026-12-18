@@ -26,6 +26,8 @@ const BOUNDARY_FIELDS = Object.freeze([
   "maxAsks",
   "join",
   "strategy",
+  // P3：join 的输出映射属于契约边界（改映射 = 改 join 的可观测输出语义）
+  "outputMapping",
   "cases",
   "elsePort",
   "fanout",

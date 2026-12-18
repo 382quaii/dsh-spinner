@@ -1,6 +1,7 @@
 # P2 · forge-runtime 设计与契约
 
 - 版本：`0.4.0`（P0 + P1 + P1.5 + P2 runtime）
+- 后续：P3a（`0.5.0`）加入 `outputMapping`（`mapping.js`）、完整 tool/http 适配器与超时语义修正；本文 §9 的对应限制已被 P3a 解除或部分解除，见 `docs/P3-align-adapters.md`。
 - 日期：2026-12-18
 - 依据：主规范 §4（runtime 职责边界、公开契约、调度语义、auto-wire、验收）/ §12 P2 行 / 计划 §9 的 P2 轮廓。
 - 本轮只交付 **P2 的 runtime 子集**：调度器 + runState + auto-wire + `subagent` / `human_gate` 适配器 + 单环试跑与检查点 + 暂停/恢复/停止/单步/重放 + 预算。其余 5 种方言、自定义方言加载、org 层、tool/http 完整适配器、真实模型评测留待后续。

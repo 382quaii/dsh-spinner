@@ -130,6 +130,7 @@
       "label": "汇合补充信息",
       "kind": "join",
       "join": { "strategy": "any" },
+      "outputMapping": { "report_ready": { "coalesce": ["clarification"], "default": "复现信息充分，无需补充" } },
       "schema": {
         "input": { "type": "object", "properties": { "clarification": { "type": "string" }, "ticket": { "type": "string" } }, "required": ["clarification", "ticket"] },
         "output": { "type": "object", "properties": { "report_ready": { "type": "string" } }, "required": ["report_ready"] }
@@ -271,6 +272,7 @@
       "label": "汇合最终结果",
       "kind": "join",
       "join": { "strategy": "quorum(1)" },
+      "outputMapping": { "final_report": { "coalesce": ["merged"], "default": "修复未合并：验证未通过或无法复现" } },
       "schema": {
         "input": { "type": "object", "properties": { "merged": { "type": "string" }, "rejected_repro": { "type": "string" }, "rejected_verify": { "type": "string" } }, "required": ["merged", "rejected_repro", "rejected_verify"] },
         "output": { "type": "object", "properties": { "final_report": { "type": "string" } }, "required": ["final_report"] }

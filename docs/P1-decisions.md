@@ -82,6 +82,7 @@ contractCore(ir) = {
 ```
 
 - 不含：`label`、`node.intent`、方言 / `targetModel`、渲染外壳、`meta`、tokenEstimator、`contractTests`。
+- **P3a 修订（2026-12-18）**：边界字段最终清单以 `packages/forge-authoring/contract.js` 的 `BOUNDARY_FIELDS` 为准——已包含 `impl`、`schema`、`join`、`strategy`、`outputMapping`、`fanout`、`concurrency` 等；`outputMapping` 进入契约边界后 valid-minimal 与三个模板的黄金哈希更新（见 README §13 / `P3a-completion-report.md`）。
 - `canonicalJson`：对象键按 Unicode 码点升序；无空白；字符串 NFC；数字有限且 -0 → 0；拒绝 NaN / Infinity / undefined / 函数 / BigInt。
 - `contractHash = "sha256:" + hex(sha256(canonicalJson(contractCore)))`。
 - 产物 seal 携带 `contractHash` 与 `contractSnapshot`（= contractCore），三方言必须一致。

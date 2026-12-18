@@ -46,6 +46,7 @@ test("repair-review-merge：跑到 human_confirm 停下等待；pause 期间恢�
   assert.equal(s.nodes.ask_user.state, "idle", "need_info=false 时 ask_user 分支不执行（未到终态前保持 idle）");
   assert.equal(s.nodes.route_need_info.selectedPort, "enough");
   assert.equal(s.nodes.verify.state, "completed");
+  assert.deepEqual(s.nodes.info_join.output, { report_ready: "复现信息充分，无需补充" });
   assert.equal(s.nodes.merge.state, "idle");
   const gate = s.nodes.human_confirm.gate;
   assert.ok(gate.eventId);
@@ -82,6 +83,7 @@ test("repair-review-merge：跑到 human_confirm 停下等待；pause 期间恢�
   assert.equal(s.nodes.merge_join.state, "completed");
   assert.equal(s.nodes.report.state, "completed");
   assert.equal(s.nodes.report.output.text, "MERGED-REPAIR");
+  assert.deepEqual(s.nodes.merge_join.output, { final_report: "MERGED-REPAIR" });
   assert.equal(called.includes("merge"), true);
   assert.equal(called.includes("ask_user"), false, "human_gate 由内置适配器处理，不应交给 subagent 适配器");
 });
@@ -126,6 +128,12 @@ test("research-brief：并行检索 → all 汇合 → covered 分支跳过补�
   assert.equal(s.nodes.review_join.state, "completed");
   assert.equal(s.nodes.human_review.state, "skipped", "无冲突时不进入人工裁决");
   assert.equal(s.nodes.report.output.text, "BRIEF-RESULT");
+  // P3 对齐后的 join 输出映射：都是可用的数组 / 数字 / 字符串，不再是 undefined 或控制布尔值
+  assert.deepEqual(s.nodes.merge_sources.output, { merged: ["doc-a", "web-a"], source_count: 2 });
+  assert.deepEqual(s.nodes.clean_gate.output, { combined: ["doc-a", "web-a"], rounds: 1 });
+  assert.deepEqual(s.nodes.evidence_join.output, { combined: ["doc-a", "web-a"], rounds: 1 });
+  assert.deepEqual(s.nodes.review_join.output, { review_note: "无冲突：无需人工裁决" });
+  assert.equal(s.nodes.compose_brief.inputs.review_note, "无冲突：无需人工裁决");
   assert.equal(called.includes("followup_queries"), false, "covered 分支不得调用 followup_queries");
   assert.equal(called.includes("followup_search"), false);
   assert.equal(called.includes("followup_merge"), false);

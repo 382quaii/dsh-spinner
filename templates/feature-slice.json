@@ -231,6 +231,7 @@
       "label": "汇合最终结果",
       "kind": "join",
       "join": { "strategy": "quorum(1)" },
+      "outputMapping": { "final_text": { "coalesce": ["merged"], "default": "未交付：契约缺失或验收未通过" } },
       "schema": {
         "input": { "type": "object", "properties": { "contract_missing": { "type": "string" }, "acceptance_failed": { "type": "string" }, "merged": { "type": "string" } }, "required": ["contract_missing", "acceptance_failed", "merged"] },
         "output": { "type": "object", "properties": { "final_text": { "type": "string" } }, "required": ["final_text"] }

@@ -1,4 +1,4 @@
-# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime
+# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime + P3a（join 映射与 tool/http 适配器）
 
 > 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）；P2 交付 **`forge-runtime`**（调度器 `next(state, ir)`、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算）。
 > 纯 JavaScript（Node ≥ 20，ESM），**零运行时依赖**；不联网、不调用模型、不执行子进程、不执行 IR。
@@ -38,8 +38,9 @@ dsh-spinner/
 │  │  ├─ scheduler.js       # next(state, ir) 纯函数：就绪、并行、分支、join、单环、阻断
 │  │  ├─ runState.js        # 状态构造 / 预算解析 / RuntimeError
 │  │  ├─ expr.js            # 受限条件表达式求值（分支 / 循环终止）
-│  │  ├─ adapters.js        # 适配器契约 + subagent / tool / 内置 human_gate 工厂
-│  │  └─ autoWire.js        # planWiring / autoWire（不改原 IR）
+│  │  ├─ adapters.js        # 适配器契约 + subagent / tool / http 工厂与内置 human_gate 适配器
+│  │  ├─ autoWire.js        # planWiring / autoWire（不改原 IR）
+│  │  └─ mapping.js         # P3a：join 输出映射求值器（from / const / coalesce / concat / length）
 │  └─ forge-cli/
 │     └─ bin/
 │        ├─ forge-validate.js   # P0：静态校验
@@ -53,15 +54,17 @@ dsh-spinner/
 ├─ docs/
 │  ├─ P1-decisions.md       # P1 决策记录（Q1–Q7 按默认）+ 新增字段形状
 │  ├─ P1.5-DSH-wrapper.md   # P1.5：DSH 薄封装设计 / 安装 / 验证记录
-│  └─ P2-runtime.md         # P2：runtime 契约、调度语义、适配器、限制
-├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin；P2：p2.*）
+│  ├─ P2-runtime.md         # P2：runtime 契约、调度语义、适配器、限制
+│  └─ P3-align-adapters.md  # P3a：join 输出映射语法、tool/http 适配器契约
+├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin；P2：p2.*；P3a：p3.*）
 ├─ README.md
 ├─ P0-completion-report.md
 ├─ P1-completion-report.md
-└─ P2-completion-report.md
+├─ P2-completion-report.md
+└─ P3a-completion-report.md
 ```
 
-**仍未包含**：其余 5 种方言与 17 个模板、自定义方言加载器、org 层、tool / http 适配器的完整实现、`contractTests` 的真实模型重跑、UI / 画布 / 设置页、评测 / 漂移 / 市场。P2 的 runtime 只做图调度与状态机：不调用模型、不起子进程（真正执行交给注入的适配器）；DSH 薄封装仍只有三个只读工具（不含 systemPrompt 注入、UI 面板、自动调度）。
+**仍未包含**：其余 5 种方言与 17 个模板、自定义方言加载器、org 层、`bounds.retries` 重试策略、`contractTests` 的真实模型重跑、UI / 画布 / 设置页、评测 / 漂移 / 市场。P2/P3a 的 runtime 只做图调度、状态机与适配器层：不调用模型、不起子进程（真正执行交给注入的适配器；tool 执行器 / fetch 由宿主提供）；DSH 薄封装仍只有三个只读工具（不含 systemPrompt 注入、UI 面板、自动调度）。
 
 ---
 
@@ -345,9 +348,9 @@ console.log(explain(verdict));
 
 ## 9. 当前状态
 
-- 版本 `0.4.0`（P0 + P1 + P1.5 + P2 runtime）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
-- 测试：234 个用例（P0 145 + P1 57 + P1.5 10 + P2 22）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（233 通过）。
-- P0 完成情况与规范问题清单见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11；P2 见 `P2-completion-report.md` 与 `docs/P2-runtime.md`、§12。
+- 版本 `0.5.0`（P0 + P1 + P1.5 + P2 runtime + P3a）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
+- 测试：254 个用例（P0 145 + P1 57 + P1.5 10 + P2 22 + P3a 20）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（253 通过）。
+- P0 见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11；P2 见 `P2-completion-report.md`、`docs/P2-runtime.md`、§12；P3a 见 `P3a-completion-report.md`、`docs/P3-align-adapters.md`、§13。
 
 ---
 
@@ -403,7 +406,7 @@ const text = projectTextDag(ir);                                                
 
 ### 10.3 契约核心与契约哈希（Q3）
 
-- `contractCore(ir) = { contract: ir.contract 去掉 contractTests（其余全量，含 failure / minTests 等）, boundaries: 节点按 id 升序，各取边界字段 }`。边界字段：`id kind impl schema bounds isolation onError errorPort defaultOutput isOutput question requiredParams resumeSchema maxAsks join strategy cases elsePort fanout over as concurrency maxItems contextScope memoryScope`。**不含** `label`、`node.intent`、方言相关键、`meta`、`contractTests`、`inputMapping/outputMapping`。
+- `contractCore(ir) = { contract: ir.contract 去掉 contractTests（其余全量，含 failure / minTests 等）, boundaries: 节点按 id 升序，各取边界字段 }`。边界字段：`id kind impl schema bounds isolation onError errorPort defaultOutput isOutput question requiredParams resumeSchema maxAsks join strategy outputMapping cases elsePort fanout over as concurrency maxItems contextScope memoryScope`。**不含** `label`、`node.intent`、方言相关键、`meta`、`contractTests`、`inputMapping`。`outputMapping` 自 P3a 起纳入边界（改 join 输出映射 = 改契约；三个模板哈希因此更新，见 §10.6）。
 - `canonicalJson`：对象键排序、无空白、字符串 NFC、`-0 → 0`、数组保序、`undefined` 字段省略；NaN/Infinity/BigInt/函数/非纯对象抛 `TypeError`。
 - `contractHash = "sha256:" + sha256(canonicalJson(contractCore))`。**五种**黄金哈希固定（在 `test/p1.contract.test.js` 与 `test/p1.templates.test.js` 断言）；三方言产物的 `contractHash` / `contractSnapshot` / `canonicalContract` 逐字节一致。
 - `verifyContractHash(artifact)` 用产物自身的 `contractSnapshot` 重算并比对 `contractHash`；篡改哈希、篡改快照、缺快照 → `FORGE_E_CONTRACT_HASH_MISMATCH`。
@@ -435,9 +438,9 @@ const text = projectTextDag(ir);                                                
 
 | 模板 | 文件 | 看家断言（自带的 contractTests） | 契约哈希 |
 |---|---|---|---|
-| 故障修复·评审后合并 | `templates/repair-review-merge.json` | 验证未通过端口不可达 merge；验证通过可经人工确认到 merge；fix / merge 隔离；human_gate maxAsks=2 | `sha256:2ebb9d2e…7e0a` |
-| 证据研究简报 | `templates/research-brief.json` | 文档与网络并行检索且 `all` 汇合；冲突分支必进人工裁决；网页检索失败降级；cover-gap 补检 | `sha256:59a1f864…7c19` |
-| 功能切片交付 | `templates/feature-slice.json` | 契约缺失端口不可达实现；验收失败端口不可达 merge；minTests=3；implement / merge 隔离；两个条件分支 | `sha256:ef2f77e8…cf7d` |
+| 故障修复·评审后合并 | `templates/repair-review-merge.json` | 验证未通过端口不可达 merge；验证通过可经人工确认到 merge；fix / merge 隔离；human_gate maxAsks=2 | `sha256:5a965f27…52b3` |
+| 证据研究简报 | `templates/research-brief.json` | 文档与网络并行检索且 `all` 汇合；冲突分支必进人工裁决；网页检索失败降级；cover-gap 补检 | `sha256:4a99f1ef…2ca4` |
+| 功能切片交付 | `templates/feature-slice.json` | 契约缺失端口不可达实现；验收失败端口不可达 merge；minTests=3；implement / merge 隔离；两个条件分支 | `sha256:edbf853d…4d73` |
 
 > 说明：三个模板的同类硬边界都写成了可执行的 `contractTests` 断言，**不是**只写在 `forbid` 文本里；完整哈希见 `test/p1.templates.test.js` 的 `GOLDEN`。
 
@@ -497,7 +500,7 @@ DSH 宿主薄封装（按 Q7 放 P1 之后）、真实 runtime / 适配器 / UI 
 - 全套测试：**212 项，211 通过、1 跳过、0 失败**（P1.5 新增 10 项 `test/dsh-plugin.test.js`）。
 - 已实测：`import("dsh-spinner")` → `name=dsh-spinner`、`apply=function`、`PLUGIN_VERSION=0.3.0`；`import("dsh-spinner/validate")` 默认导出仍为函数；`dsh-spinner/authoring/compiler` 等子路径可导入。
 - **真实宿主实测（2026-12-18，desktop profile，`application: applied`）**：
-  - `spinner_validate {template:"feature-slice", gate:true}` → `ok:true, gate:true, errors:[], warnings:[], contractHash:sha256:ef2f77e8…cf7d`
+  - `spinner_validate {template:"feature-slice", gate:true}` → `ok:true, gate:true, errors:[], warnings:[], contractHash:sha256:ef2f77e8…cf7d`（P1.5 当时值；P3a 后为 `sha256:edbf853d…4d73`）
   - `spinner_project {template:"research-brief", format:"mermaid"}` → `ok:true, format:"mermaid"`，输出 19 个节点 + 37 条边的 flowchart，首行 `flowchart TD`
   - `spinner_compile {template:"feature-slice", dialect:"deepseek", gate:true, now:"2026-12-18T00:00:00.000Z"}` → `ok:true`，1 份产物，`contractHash` 同上，`tokenEstimate:2475`，`generatedAt` 为传入值，6 个节点 prompt
 
@@ -546,12 +549,12 @@ const id = rt.start(ir, { adapters: [adapter], input: { request: "..." }, lease:
 - **join**：`all`（默认）等全部入边 active；`any` 任一到达即启动；`quorum(n)` 至少 n 路到达即启动；`nth` / `nth(n)` 视作 quorum。被阻断的入边不计（分支未选中的端口）。
 - **循环**：`loops[]` 是唯一事实来源。`loop-start` 进入第 1 轮并落检查点；每轮 `body` 节点拿到 entry 值并重置为 idle；body 某节点完成后从 `back-edge` 回到控制器，调度器用 `termination.expression` 在作用域 `{…entry, …feedback 对象字段, feedback, iteration}` 下求值：真 → `loop-finish`（`done` 输出取 feedback 的 `done/text/result/value/merged/answer` 或标量 feedback，否则 entry）；假且未到 `maxIterations` → `loop-next`（重置 body、迭代 +1、再落检查点）；达到 `maxIterations` 仍假 → `failed / LOOP_MAX_ITERATIONS`。
 - **终止条件**：当没有 `ready`、没有循环动作、没有 running、没有 waiting、且至少一个 output 节点完成时 `complete=true` → `completed`；否则无进展 → `failed / NO_PROGRESS`（当有 `human_gate` 在等待时不判失败，等 `resumeGate`）。
-- **输出节点**：`impl=user_input` 输出 `input`；`isOutput` / `impl=output` 节点输出其全部入参；`join` 节点优先按输出 schema 同名端口取值，单输出端口时取唯一输入值（否则输入对象）；这是 P2 的最小语义（见 `docs/P2-runtime.md` §7 的已知限制）。
+- **输出节点**：`impl=user_input` 输出 `input`；`isOutput` / `impl=output` 节点输出其全部入参；`join` 节点有 `outputMapping` 时按显式映射求值（P3a，见 §13）；没有 `outputMapping` 的旧 IR / fixtures 才走 P2 兜底语义（同名端口取值 / 单输出端口取唯一输入 / 否则并入输入对象）。
 
 ### 12.4 适配器
 
 - **契约**：`{name?, canHandle(node) → boolean, execute(node, input, ctx) → output|Promise, cancel?(token, ctx)?}`；`output` 应为对象（标量会被包成 `{value}`）。运行时按 `adapters` 顺序取第一个 `canHandle(node)===true` 的适配器。
-- **内置工厂**：`createSubagentAdapter({run, cancel?})`（`run(node, input, ctx)` 调子代理）；`createToolAdapter({run, cancel?})`（P3 tool 适配器的最小接口占位）；内置 `human_gate` 适配器（无需用户提供）。
+- **内置工厂**：`createSubagentAdapter({run, cancel?})`（`run(node, input, ctx)` 调子代理）；`createToolAdapter` 与 `createHttpAdapter`（P3a 完整版，见 §13.3）；内置 `human_gate` 适配器（无需用户提供）。
 - **ctx**：`{runId, nodeId, token, signal, state() → 状态副本, consume({tokens?, cost?, calls?}) → boolean, requestHumanGate(node, input), emit(evt)}`。
 - **取消**：`stop` / 预算耗尽触发 `token.cancel(reason)` → `AbortSignal` abort、适配器 `cancel(token, ctx)`、等待中的 gate reject；之后适配器即使正常返回，节点也只记 `cancelled` / `failed`，不写成功。
 - **失败处理**：节点抛错且 `onError === "default"` 且有 `defaultOutput` → 节点 `completed` + `fallback:true`，`error` 保留原因，图继续；否则节点 `failed`、run `failed`（`error.code` 取异常 `code` 或 `ADAPTER_FAILED`）。`bounds.timeoutMs` 生效（超时 `TIMEOUT` 并按上一条处理）；`bounds.retries` P2 尚未实现。
@@ -571,3 +574,83 @@ const id = rt.start(ir, { adapters: [adapter], input: { request: "..." }, lease:
 ### 12.7 P2 测试
 
 `test/p2.runtime.test.js`（9）、`test/p2.loop.test.js`（6）、`test/p2.human-gate-e2e.test.js`（2）、`test/p2.autowire.test.js`（5），共 22 项，全部确定性、无模型、无网络。详见 `P2-completion-report.md`。
+
+---
+
+## 13. P3a：join 输出映射对齐 + 完整 tool / http 适配器（v0.5.0）
+
+解决 P2 报告 §4.7 / §6 的两项遗留：模板里部分 join 的输出语义不完整；`tool` / `http` 适配器只有占位。详细设计见 `docs/P3-align-adapters.md`，验收见 `P3a-completion-report.md`。
+
+### 13.1 `node.outputMapping`（join 输出映射）
+
+IR Schema 早已允许节点上的 `outputMapping` 对象；P3a 给它确定语义并纳入 `contractCore`（改映射 → `contractHash` 改变）。键 = 输出端口名（必须恰好覆盖 `schema.output.properties` 的端口），值 = 表达式：
+
+| 表达式 | 语义 |
+|---|---|
+| 字面量（字符串 / 数字 / 布尔 / null / 数组） | 常量 |
+| `{ "from": "<输入端口>" }` | 取输入值（端口不存在 → `undefined`）；返回克隆 |
+| `{ "const": <任意 JSON 值> }` | 常量 |
+| `{ "coalesce": [<引用或表达式>…], "default"?: <值> }` | 第一个非 `undefined` / `null` 的值；`false`/`0`/`""`/`[]` 都算有值；全空取 `default` |
+| `{ "concat": [<引用或表达式>…], "unique"?: true }` | 扁平拼接数组/标量（跳过 undefined/null）；`unique:true` 按稳定键去重、保留首次出现 |
+| `{ "length": <引用或表达式> }` | 数组长度 / 字符串长度 / 对象键数；`undefined`/`null` → `0` |
+
+在 `concat` / `coalesce` 数组里，字符串元素视为输入端口引用；字面量字符串请写 `{ "const": "..." }`。表达式可嵌套（如 `{ "length": { "concat": ["docs","web"], "unique": true } }`）。**不互相引用输出端口**，因此与键序无关。无 `eval` / 无函数。运行时校验：缺少输出端口 / 含未声明端口 / 未知表达式 → 节点失败 `JOIN_MAPPING_INVALID`（`MappingError`，`path` 指向端口），整体 `failed`，不静默产出 `undefined`。没有 `outputMapping` 的旧 IR / fixtures 继续走 P2 兜底语义。
+
+三个模板的 join 已全部显式映射（机器可读定义在各自 JSON）：
+
+| 模板 | join | outputMapping 摘要 |
+|---|---|---|
+| feature-slice | `final_join` | `final_text = coalesce(merged, default:"未交付：契约缺失或验收未通过")` |
+| repair-review-merge | `info_join` | `report_ready = coalesce(clarification, default:"复现信息充分，无需补充")` |
+| repair-review-merge | `merge_join` | `final_report = coalesce(merged, default:"修复未合并：验证未通过或无法复现")` |
+| research-brief | `merge_sources` | `merged = concat(docs, web) unique`；`source_count = length(concat(...) unique)` |
+| research-brief | `clean_gate` | `combined = from(merged)`；`rounds = 1` |
+| research-brief | `followup_merge` | `combined = concat(first_pass, extra_sources) unique`；`rounds = 2` |
+| research-brief | `evidence_join` | `combined = coalesce(clean_combined, followup_combined)`；`rounds = coalesce(clean_rounds, followup_rounds)`（新增 `clean_gate.rounds → clean_rounds`、`followup_merge.rounds → followup_rounds` 两条数据边与对应输入端口） |
+| research-brief | `review_join` | `review_note = coalesce(review_done, default:"无冲突：无需人工裁决")` |
+
+**新模板契约哈希**（旧值见 P1 报告；P3a 因 `outputMapping` 进入契约边界而更新）：feature-slice `sha256:edbf853d…4d73`；repair-review-merge `sha256:5a965f27…52b3`；research-brief `sha256:4a99f1ef…2ca4`；valid-minimal `sha256:3ed5c0fa…400a`（其 `outputMapping` 此前不计入，现计入）；valid-loop 不变 `sha256:8b860fa7…d4af5`。
+
+### 13.2 `createToolAdapter`
+
+```js
+import { createToolAdapter } from "dsh-spinner/runtime";
+const adapter = createToolAdapter({
+  invoke: async (toolName, args, ctx) => ({ ... }), // ctx = 运行时的 ctx + {node, input, signal, token}
+  cancel: (token, ctx) => {},                      // 可选；stop / 预算耗尽时转发
+  canHandle: (node) => node.impl === "tool",        // 可选；默认接 impl=tool 或 kind=tool
+  name: "tool"
+});
+```
+
+- **工具名**：`node.tool` → `node.toolName` → `node.params.tool` → `node.params.name`（去首尾空白）；都没有 → `TOOL_NAME_MISSING`。
+- **参数**：`node.toolArgs`（或 `node.arguments`），否则整个 `input` 对象。
+- **取消**：`ctx.signal`（运行时 abort）、`token` 透传；本适配器的 `cancel(token, ctx)` 转发给注入的 `cancel`。真实的 DSH 工具执行器应在 `invoke` 内响应 `ctx.signal`（或把 signal 传给可取消的调用）。
+- **兼容**：只给 `{ run(node, input, ctx) }` 时走旧式最小行为（返回 undefined 归一为 `{}`）。
+
+### 13.3 `createHttpAdapter`
+
+```js
+import { createHttpAdapter } from "dsh-spinner/runtime";
+const http = createHttpAdapter({ fetchImpl: fetch, defaultHeaders: { ... }, throwOnError: true });
+```
+
+默认用 `globalThis.fetch`；也可注入 `fetchImpl`（测试用假 fetch，零网络）。每节点配置在 `node.http`（或 `node.request`）：
+
+| 字段 | 说明 |
+|---|---|
+| `method` | 默认 `GET`（大写） |
+| `url` | 必填；支持 `{{输入端口}}` 模板（按 URL 编码替换）；缺省时回退 `input.url` |
+| `query` / `queryFrom` | `query` 对象（数组值重复 key；对象值 JSON）；或 `queryFrom: "<输入端口>"` 取输入对象追加 query |
+| `headers` | 对象；与 `defaultHeaders` 合并（小写归一） |
+| `bodyFrom` / `body` | `bodyFrom: "<输入端口>"` 取该输入作 body；`body` 固定值；非字符串 body 自动 `JSON.stringify` 并补 `content-type: application/json`；都没有时可用 `input.body` |
+| `responseType` | `auto`（默认）/ `json` / `text`；`auto` 试解析 JSON，失败则文本；`json` 解析失败抛 `HTTP_INVALID_JSON` |
+| `throwOnError` | 默认 `true`：非 2xx 抛 `HTTP_ERROR`（带 `status`、`response`、`responseBody`）；`false` 时返回 `ok:false` |
+
+返回输出对象：`{ status, ok, headers, body, json?, text? }`（JSON 响应 `body` 与 `json` 同为解析结果；文本响应 `body` 与 `text` 同为文本）。取消：`ctx.signal` 透传给 `fetch`，运行时 `stop` / 超时 / 预算耗尽会 abort。错误码：`HTTP_FETCH_UNAVAILABLE` / `HTTP_URL_MISSING` / `HTTP_URL_INVALID` / `HTTP_QUERY_INVALID` / `HTTP_NETWORK` / `HTTP_ABORTED` / `HTTP_ERROR` / `HTTP_INVALID_JSON` / `HTTP_BODY_READ_FAILED`。网络 / 凭据由调用方注入的 fetch 负责；库本身不主动联网。
+
+**超时语义修正**：`bounds.timeoutMs` 到期时运行时发出 `TIMEOUT` 并按 `onError` 处理（`onError:"default"` + `defaultOutput` 可取降级值），不再把超时误记为 `cancelled`；外部 `stop` / 预算耗尽仍是取消。
+
+### 13.4 测试
+
+`test/p3.mapping.test.js`（6）、`test/p3.adapters.test.js`（14），共 20 项；全套 254 项（253 通过 + 1 沙箱跳过）。
