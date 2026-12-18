@@ -138,6 +138,8 @@
         "id": { "type": "string", "minLength": 1 },
         "label": { "type": "string" },
         "name": { "type": "string" },
+        "role": { "type": "string", "minLength": 1 },
+        "isJudge": { "type": "boolean" },
         "kind": {
           "enum": ["atom", "block", "coarse", "loop", "join", "branch", "human_gate", "outline", "set", "retrieval", "sql", "extract"]
         },

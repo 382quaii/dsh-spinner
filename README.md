@@ -1,6 +1,6 @@
-# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime + P3a + P3b（八方言与自定义方言加载）
+# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime + P3a + P3b（八方言与自定义方言加载）+ P3c（org 层）
 
-> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）；P2 交付 **`forge-runtime`**（调度器 `next(state, ir)`、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算）；P3a 对齐 **join 输出映射**（`node.outputMapping` 纳入契约边界、内置求值器、三个模板的 join 显式映射）并补齐 **`tool` / `http` 适配器**；P3b 补齐 **五个方言（gemini / kimi / qwen / grok / generic）→ 共 8 个内置方言** + **自定义方言加载器**（字段完整 + 契约一致性检查，`~/.dsh/forge/dialects/*.json`）。
+> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）；P2 交付 **`forge-runtime`**（调度器 `next(state, ir)`、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算）；P3a 对齐 **join 输出映射**（`node.outputMapping` 纳入契约边界、内置求值器、三个模板的 join 显式映射）并补齐 **`tool` / `http` 适配器**；P3b 补齐 **五个方言（gemini / kimi / qwen / grok / generic）→ 共 8 个内置方言** + **自定义方言加载器**（字段完整 + 契约一致性检查，`~/.dsh/forge/dialects/*.json`）；P3c 交付 **org 层**（flat / phased / pair 模式、角色与阶段、裁判独立校验、返工上限自动升级 human_gate、运行时干预审计与重放、org 切换不改 flow IR）。
 > 纯 JavaScript（Node ≥ 20，ESM），**零运行时依赖**；不联网、不调用模型、不执行子进程、不执行 IR。
 > 单源规范：`../dsh-forge-architecture.md`（主规范）；入口清单：`../dsh-forge-P0-handoff.md`。二者冲突时以主规范为准。
 > **名称**：项目与 npm 包名是 `dsh-spinner`（2026-12-17 由 `dsh-forge` 改名；GitHub 仓库 `382quaii/dsh-spinner`）。主规范的文件名、架构层固有的 `forge-*` 包目录、`FORGE_E_*` 错误码与 CLI 命令 `forge-validate` 沿用原名，不在改名范围。
@@ -34,6 +34,10 @@ dsh-spinner/
 │  │  ├─ rules/danger.json  # 第一套真实规则：§3.5 危险动作规则库（数据驱动）
 │  │  ├─ arbitrate.js       # arbitrate(request, rules?) -> verdict
 │  │  └─ explain.js         # explain(verdict) -> string
+│  ├─ forge-org/            # P3c：org 层（角色 / 阶段 / 裁判 / 返工）
+│  │  ├─ index.js           # 导出 applyOrgPattern / buildOrgPattern / createOrgState 等（"./org"）
+│  │  ├─ patterns.js        # flat / phased / pair 模式构造 + 角色归属（不改入参、不改 flow 契约）
+│  │  └─ state.js           # state.org 初始化与角色解析（roleOverrides 优先）
 │  ├─ forge-runtime/        # P2：运行时（调度器 / 状态机 / 适配器 / auto-wire）
 │  │  ├─ index.js           # createRuntime + 默认单例 + 全部导出（"./runtime"）
 │  │  ├─ runtime.js         # start / pause / resume / step / stop / state / checkpoint / resumeGate / replay
@@ -58,17 +62,19 @@ dsh-spinner/
 │  ├─ P1.5-DSH-wrapper.md   # P1.5：DSH 薄封装设计 / 安装 / 验证记录
 │  ├─ P2-runtime.md         # P2：runtime 契约、调度语义、适配器、限制
 │  ├─ P3-align-adapters.md  # P3a：join 输出映射语法、tool/http 适配器契约
-│  └─ P3b-dialects.md       # P3b：八个内置方言、自定义方言格式与加载规则
-├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin；P2：p2.*；P3a：p3.mapping / p3.adapters；P3b：p3b.*）
+│  ├─ P3b-dialects.md       # P3b：八个内置方言、自定义方言格式与加载规则
+│  └─ P3c-org.md            # P3c：org 层结构、模式、校验、返工升级、干预
+├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin；P2：p2.*；P3a：p3.*；P3b：p3b.*；P3c：p3c.org）
 ├─ README.md
 ├─ P0-completion-report.md
 ├─ P1-completion-report.md
 ├─ P2-completion-report.md
 ├─ P3a-completion-report.md
-└─ P3b-completion-report.md
+├─ P3b-completion-report.md
+└─ P3c-completion-report.md
 ```
 
-**仍未包含**：其余 17 个模板、org 层、`bounds.retries` 重试策略、`contractTests` 的真实模型重跑、UI / 画布 / 设置页、评测 / 漂移 / 市场。P2/P3a 的 runtime 只做图调度、状态机与适配器层：不调用模型、不起子进程（真正执行交给注入的适配器；tool 执行器 / fetch 由宿主提供）；DSH 薄封装仍只有三个只读工具（不含 systemPrompt 注入、UI 面板、自动调度）。
+**仍未包含**：其余 17 个模板、org 层的 editor-review / council 模式与 org 图表 UI、`bounds.retries` 重试策略、`contractTests` 的真实模型重跑、UI / 画布 / 设置页、评测 / 漂移 / 市场。P2/P3a 的 runtime 只做图调度、状态机与适配器层：不调用模型、不起子进程（真正执行交给注入的适配器；tool 执行器 / fetch 由宿主提供）；DSH 薄封装仍只有三个只读工具（不含 systemPrompt 注入、UI 面板、自动调度）。
 
 ---
 
@@ -352,9 +358,9 @@ console.log(explain(verdict));
 
 ## 9. 当前状态
 
-- 版本 `0.6.0`（P0 + P1 + P1.5 + P2 runtime + P3a + P3b）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
-- 测试：263 个用例（P0 145 + P1 57 + P1.5 10 + P2 22 + P3a 20 + P3b 9）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（262 通过）。
-- P0 见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11；P2 见 `P2-completion-report.md`、`docs/P2-runtime.md`、§12；P3a 见 `P3a-completion-report.md`、`docs/P3-align-adapters.md`、§13；P3b 见 `P3b-completion-report.md`、`docs/P3b-dialects.md`、§14。
+- 版本 `0.7.0`（P0 + P1 + P1.5 + P2 runtime + P3a + P3b + P3c org）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
+- 测试：274 个用例（P0 145 + P1 57 + P1.5 10 + P2 22 + P3a 20 + P3b 9 + P3c 11）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（273 通过）。
+- P0 见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11；P2 见 `P2-completion-report.md`、`docs/P2-runtime.md`、§12；P3a 见 `P3a-completion-report.md`、`docs/P3-align-adapters.md`、§13；P3b 见 `P3b-completion-report.md`、`docs/P3b-dialects.md`、§14；P3c 见 `P3c-completion-report.md`、`docs/P3c-org.md`、§15。
 
 ---
 
@@ -718,4 +724,72 @@ node packages/forge-cli/bin/forge-compile.js --ir templates/feature-slice.json -
 
 ### 14.4 测试
 
-`test/p3b.dialects.test.js`（9）：八方言各自外壳与一致契约、`defaultCustomDialectDir` 遵循 `DSH_HOME`、缺目录/空目录、合法自定义方言单编/全编、字段缺失+坏 JSON+坏文件名解释、内置 id 冲突拒绝、契约一致性（残留占位）拒绝、探针 IR 合法性、CLI `--dialects-dir/--custom-dialects` 成功与失败路径。全套 263 项（262 通过 + 1 沙箱跳过）。同时把 P1/DSH 测试中「3 个方言」的旧断言更新为 8 个内置。
+`test/p3b.dialects.test.js`（9）：八方言各自外壳与一致契约、`defaultCustomDialectDir` 遵循 `DSH_HOME`、缺目录/空目录、合法自定义方言单编/全编、字段缺失+坏 JSON+坏文件名解释、内置 id 冲突拒绝、契约一致性（残留占位）拒绝、探针 IR 合法性、CLI `--dialects-dir/--custom-dialects` 成功与失败路径。全套 263 项（262 通过 + 1 沙箱跳过；P3c 后 274）。同时把 P1/DSH 测试中「3 个方言」的旧断言更新为 8 个内置。
+
+---
+
+## 15. P3c：org 层（flat / phased / pair，v0.7.0）
+
+在主规范 §6 的组织层上交付首个可用切片：org 数据结构与静态门禁、三种组织模式构造器、运行时角色上下文、裁判独立约束、返工上限自动升级 human_gate、运行时干预（改派 / 强制切阶段 / 接管 / 切换 org）的审计与可重放。设计见 `docs/P3c-org.md`，验收见 `P3c-completion-report.md`。
+
+### 15.1 IR 里的 org（主规范 §6.1 / §2.2）
+
+`ir.org`（可选，IR Schema 早已允许对象）：
+
+```jsonc
+{
+  "pattern": "flat | phased | pair",        // 可选；模式的语义标签
+  "version": "1",                           // org 版本（versioned object）
+  "roles": [{ "id": "main", "name": "主执行者", "duty": "…", "tools": [], "contextScope": {}, "reportsTo": null }],
+  "phases": [{ "name": "build", "entry": "探索完成", "exit": "候选产出就绪", "ownerRoles": ["builder"] }],
+  "judge": { "roleId": "reviewer", "onlyRead": true },
+  "approvalPoints": [{ "phase": "work", "approver": "main" }],
+  "rework": { "maxTimes": 2, "backTo": "main" }
+}
+```
+
+- 每个节点用 **`node.role`** 声明归属角色（Schema 新增可选字段 `role` / `isJudge`）；裁判节点写 `isJudge: true`。
+- `validateOrg(ir)` 由 `validateIR(ir)` 在 `ir.org` 存在时自动调用（无 org 的 IR 行为完全不变）；`dsh-spinner/validate` 也导出 `validateOrg`。**无角色归属的节点、或引用未声明角色的节点被拒绝导入**（`FORGE_E_ORG_ROLE_MISSING`）。
+- 结构非法（roles 空/重复/缺 name、reportsTo 引用不存在或成环、phases/ownerRoles/approvalPoints/rework 非法、phased 缺 phases 或 rework、pair/phased 角色不足 2 个或缺 judge）→ `FORGE_E_ORG_INVALID`。新增的三个错误码 `FORGE_E_ORG_INVALID / ROLE_MISSING / JUDGE_CONFLICT` 登记在 `errors.js`（`producedBy: "validateOrg"`）。
+- **裁判独立（`FORGE_E_ORG_JUDGE_CONFLICT`）**：`judge.onlyRead` 必须为 `true`；裁判角色不得拥有任何非裁判节点（不得同时生产）；`isJudge:true` 节点必须归属裁判角色；任何非裁判角色都不得直接或间接向裁判角色汇报（裁判不是生产方的上级）。
+- **org 不进入契约哈希**：`contractCore` 不包含 `org` / `node.role` / `isJudge`，所以给同一 flow 套不同 org 或运行时切换 org，`contractHash` 与 `manifest.version` 都不变（"org 可换、图不变"）。
+
+### 15.2 三种组织模式（`applyOrgPattern(ir, pattern, options)`）
+
+```js
+import { applyOrgPattern, buildOrgPattern, ORG_PATTERNS } from "dsh-spinner/org";
+const r = applyOrgPattern(ir, "pair", { judgeNodeIds: ["review_draft"] });
+// r.ok, r.ir（新 IR，设置 ir.org 与全部 node.role）, r.org, r.assignments
+```
+
+| 模式 | 角色 | 节点归属 / 结构 | 说明 |
+|---|---|---|---|
+| `flat` | `main`（执行者，可用 `options.roleId / roleName / duty` 改名） | 所有节点 → `main`；无汇报线、无 judge / phases | 简单并行的最低成本：扇出后直接汇总 |
+| `pair` | `main`（主执行者）、`reviewer`（审阅者，只读裁判） | 裁判节点（`options.judgeNodeIds` 或 `isJudge:true`）→ `reviewer`，其余 → `main`；phase `work`；`judge {roleId:"reviewer",onlyRead:true}`；`approvalPoints:[{phase:"work",approver:"main"}]`；`rework {maxTimes:2, backTo:"main"}` | 高风险小任务：主执行 + 独立审阅互检 |
+| `phased` | `lead`（统筹）、`explorer`（探索）、`builder`（构建）、`judge`（独立裁判）；explorer/builder `reportsTo:"lead"`，judge 无上级 | 裁判节点 → `judge`；`options.exploreNodeIds` → `explorer`；其余 → `builder`；phases `explore → build → judge`（entry/exit/ownerRoles）；`approvalPoints:[{phase:"judge",approver:"lead"}]`；`rework {maxTimes:2, backTo:"build"}` | 研究/证明/复杂修复：探索 → 构建 → 独立裁判 → 超限返工升级 |
+
+- `applyOrgPattern` 是纯函数：不修改入参，返回新 IR；`options.judgeNodeIds` 会同时把对应节点标 `isJudge:true`；`options.exploreNodeIds` 仅 phased 使用；`maxTimes / backTo / version` 可配。
+- 前置条件不满足时返回 `{ok:false, errors}`：`ORG_PATTERN_UNKNOWN`、`ORG_PATTERN_NEEDS_JUDGE`、`ORG_NODE_UNKNOWN`、`ORG_INVALID_OPTIONS`，或 `validateOrg` 的 `FORGE_E_*`。
+- `ORG_PATTERNS = ["flat","phased","pair"]`；`editor-review` / `council` 尚未实现。org 层不改变 flow 的调度（角色只作为上下文/审计，真正执行仍由适配器负责）。
+
+### 15.3 运行时：状态、角色与返工升级
+
+- 启动带 org 的 IR 时 `state.org` 初始化：`{pattern, version, definition, currentPhase, roleOverrides:{}, takeovers:{}, interventions:[], rework:{count:0, maxTimes, backTo, history:[]}, escalation:null}`。没有 org 的 run 不含 `state.org`。
+- **角色上下文**：适配器 `ctx.role` = `state.org.roleOverrides[node.id] ?? node.role`（运行时改派优先于 IR 静态角色）。
+- **`requestRework(runId, {reason, basis?, nodeId?})`**（runtime 方法 / 默认单例导出）：
+  - 必须给 `reason`（否则 `REWORK_REASON_REQUIRED`）；无 org → `ORG_NOT_PRESENT`；已结束 → `RUN_TERMINAL`；未知 nodeId → `ORG_NODE_UNKNOWN`。
+  - `count <= maxTimes`（默认 2）：记录到 `state.org.rework.history`，发 `org/rework` 事件，返回 `{ok:true, action:"rework", count, remaining, maxTimes, backTo}`。
+  - `count > maxTimes`：**自动升级为人工裁决**（合成 human_gate）：`state.org.escalation = {status:"waiting", eventId:"org-escalation:<runId>:<n>", question, count, maxTimes, reason, basis?, requestedAt, resolution:null}`，发 `org/escalation` 事件，返回 `{ok:true, action:"escalated", escalation, ...}`。等待期间图可以继续跑完节点，但 run 保持 `running` 不判完成；`pause`/`stop` 仍有效（stop 会把 escalation 置 `cancelled`）。
+  - 解除必须用 **`resumeGate(runId, {eventId: escalation.eventId, data})`**（与 human_gate 同一 API；普通 `resume` 不会解除）：`escalation.status → "resolved"`、`resolution = data`，发 `org/escalation-resolved` 与 `gate/resumed`；若 `autoRun` 则继续推进，解除后才 `completed`。等待期间再次请求返工返回 `alreadyWaiting:true`（沿用同一 eventId，不重复建 gate）。
+  - 说明：本切片只做"计数 + 升级"，**不自动回滚图或重放被返工的节点**；真正的回滚到检查点重做留给后续。
+- **干预 `intervene(runId, {type, ...})`**（运行时方法 / 默认单例导出；返回 `{ok:true, intervention}` 或 `{ok:false, error:{code,message}}`）：
+  - `reassign-role {nodeId, roleId}`：角色必须存在于 `org.roles`，节点存在 → 写 `state.org.roleOverrides[nodeId]=roleId`（记录 `previousRole`）；`ctx.role` 随改派变化。
+  - `force-phase {phase}`：阶段必须存在于 `org.phases` → 更新 `state.org.currentPhase`（记录 `previousPhase`）。
+  - `takeover {nodeId}`：标记 `state.org.takeovers[nodeId]=true`（人工接管；运行时只记录标记并审计）。
+  - `switch-org {org}` / `switchOrg(runId, newOrg)`：用 `validateOrg({nodes: run.ir.nodes, org:newOrg})` 校验新组织，通过后替换 `state.org.definition` 并同步 pattern/version/currentPhase/rework 上限（保留干预审计与计数），失败的旧 roleOverrides 被清理；**不改 `run.ir`、不改 manifest/contract、不改任何节点静态 role**；新 org 非法 → `{ok:false, error:{code:"ORG_INVALID", details}}`。
+  - 每次成功干预追加审计记录 `state.org.interventions[{seq, at, by, ...}]`（`by` 默认 `"user"`）并发出 `run/intervene` 事件；失败干预不写审计；终态 run 的干预返回 `RUN_TERMINAL`；未知类型 `INTERVENTION_UNKNOWN`。
+  - **可重放**：干预只改调度参数（`state.org`），随 `checkpoint()` 快照保存，`replay()` 的 state 副本里包含完整审计；不触达适配器。
+
+### 15.4 测试
+
+`test/p3c.org.test.js`（11）：无 org 全放行 + 三模式结构；org 结构非法（14 种，含 reportsTo 成环 / phased 缺 phases）；角色缺失/未声明拒绝；裁判冲突（同时生产 / isJudge 未标 / isJudge 归属错 / 汇报上级 / onlyRead=false）；applyOrgPattern 纯函数 + 契约哈希/manifest 不变 + 选项错误；运行时 state.org 初始化与 ctx.role；干预审计/改派/切阶段/接管/未知类型/终态拒绝/replay 保留；switchOrg 不改 flow IR + 非法新 org 拒绝；返工 1→2→3 超限升级 + resumeGate 解除 + 缺 reason 拒绝；autoRun 下升级等待阻断完成直到 resumeGate；无 org 的请求错误。全套 274 项（273 通过 + 1 沙箱跳过）。

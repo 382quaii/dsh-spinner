@@ -34,3 +34,6 @@ export const resumeGate = singleton.resumeGate;
 export const replay = singleton.replay;
 export const listRuns = singleton.listRuns;
 export const getRunSnapshot = singleton.getRunSnapshot;
+export const requestRework = singleton.requestRework;
+export const intervene = singleton.intervene;
+export const switchOrg = singleton.switchOrg;

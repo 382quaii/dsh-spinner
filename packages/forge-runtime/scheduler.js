@@ -273,6 +273,8 @@ export function next(state, ir) {
 
   const activeLoop = Object.values(state.loops ?? {}).some((l) => l && l.phase === "running");
   const outputDone = sortedNodes(ir).some((n) => isOutputNode(n) && state.nodes[n.id]?.state === "completed");
-  const complete = state.status === "running" && ready.length === 0 && loopActions.length === 0 && running.length === 0 && waiting.length === 0 && !activeLoop && outputDone;
+  // org 返工超限升级的人工裁决等待中：不算完成（直到 resumeGate 解除）
+  const orgWaiting = state.org?.escalation?.status === "waiting";
+  const complete = state.status === "running" && ready.length === 0 && loopActions.length === 0 && running.length === 0 && waiting.length === 0 && !activeLoop && outputDone && !orgWaiting;
   return { ready, loopActions, blocked, running, waiting, complete };
 }

@@ -581,7 +581,7 @@ test("测试覆盖：validateIR 负责的码（除预留码外）都被至少一
   assert.deepEqual(missing, [], `以下错误码没有任何用例产出：${missing.join(", ")}`);
   assert.equal(producedCodes.has("FORGE_E_SELF_CERT_FAILED"), false);
   // 每个非预留码必须能说清由谁产出；producedBy 不为空时必须是已知入口。
-  const knownProducers = new Set(["validateIR", "verifyContractHash", "validateDialectDescriptor", "validateTemplate", "compile"]);
+  const knownProducers = new Set(["validateIR", "verifyContractHash", "validateDialectDescriptor", "validateTemplate", "compile", "validateOrg"]);
   for (const [code, meta] of Object.entries(ERROR_CODES)) {
     if (meta.producedBy !== undefined) assert.ok(knownProducers.has(meta.producedBy), `${code} 的 producedBy ${meta.producedBy} 未登记`);
   }

@@ -43,7 +43,12 @@ export const ERROR_CODES = Object.freeze({
   FORGE_E_COMPILE_NEGATIVE_LIMIT: { level: "error", summary: "否定式指令数量超过上限（仅 strict 模式升级为错误）", producedBy: "compile" },
   FORGE_E_COMPILE_EMPTY_INTENT: { level: "error", summary: "净化后节点 intent 的 goal 为空，无法渲染", producedBy: "compile" },
   FORGE_W_COMPILE_NEGATIVE_LIMIT: { level: "warning", summary: "否定式指令数量超过上限（默认仅警告，strict 升级为 FORGE_E_COMPILE_NEGATIVE_LIMIT）", producedBy: "compile" },
-  FORGE_W_COMPILE_SANITIZED: { level: "warning", summary: "净化器从 intent 文本中移除了角色扮演 / 模型名 / 方言标记 / 格式指令", producedBy: "compile" }
+  FORGE_W_COMPILE_SANITIZED: { level: "warning", summary: "净化器从 intent 文本中移除了角色扮演 / 模型名 / 方言标记 / 格式指令", producedBy: "compile" },
+
+  // ---- [P3c] org 层（validateOrg；validateIR 在 ir.org 存在时同样会调用它）----
+  FORGE_E_ORG_INVALID: { level: "error", summary: "org 层结构不合法（roles / phases / judge / approvalPoints / rework 字段缺失或引用不存在）", producedBy: "validateOrg" },
+  FORGE_E_ORG_ROLE_MISSING: { level: "error", summary: "节点没有归属角色（node.role 缺失或引用了未在 org.roles 声明的角色）", producedBy: "validateOrg" },
+  FORGE_E_ORG_JUDGE_CONFLICT: { level: "error", summary: "裁判独立性被破坏（裁判角色同时生产 / 裁判非只读 / 裁判是生产方的汇报上级）", producedBy: "validateOrg" }
 });
 
 export const ERROR_CODE_LIST = Object.freeze(Object.keys(ERROR_CODES));

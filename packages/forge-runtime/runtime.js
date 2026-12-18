@@ -9,6 +9,8 @@ import { createInitialState, cloneState, resolveBudget, nowMs, RuntimeError, isT
 import { normalizeAdapters, resolveAdapter, createHumanGateAdapter } from "./adapters.js";
 import { planWiring } from "./autoWire.js";
 import { evaluateOutputMapping } from "./mapping.js";
+import { validateOrg } from "../core-contracts/validate-org.js";
+import { createOrgState, orgRoleForNode } from "../forge-org/state.js";
 
 let SEQ = 0;
 
@@ -306,6 +308,7 @@ export function createRuntime(defaults = {}) {
     const ctx = {
       runId: run.runId,
       nodeId: node.id,
+      role: orgRoleForNode(run.state, node),
       token,
       signal: token.signal,
       state: () => cloneState(run.state),
@@ -610,6 +613,7 @@ export function createRuntime(defaults = {}) {
             continue;
           }
           if (plan.waiting.length > 0) break; // 等待 human_gate 的 resumeGate
+          if (run.state.org?.escalation?.status === "waiting") break; // 返工超限升级的人工裁决等待中
           if (run.state.status !== "running") break;
           if (plan.ready.length > 0) break; // 安全兜底：容量不可用但也没有 running（不应发生）
           if (plan.complete) {
@@ -649,6 +653,7 @@ export function createRuntime(defaults = {}) {
     const startedAt = clock();
     const budget = resolveBudget(ir, { budget: o.budget, lease: o.lease });
     const state = createInitialState(ir, { runId, budget, startedAt });
+    if (ir.org && typeof ir.org === "object") state.org = createOrgState(ir.org);
     const loopInfo = buildLoopInfo(ir);
     const loopDefs = new Map();
     for (const info of loopInfo.values()) loopDefs.set(info.id, info.def);
@@ -736,11 +741,20 @@ export function createRuntime(defaults = {}) {
     const waiter = run.gateWaiters.get(eventId);
     if (!waiter) return { ok: false, error: { code: "GATE_NOT_FOUND", message: `没有等待中的 human_gate：${eventId}` } };
     run.gateWaiters.delete(eventId);
-    const ns = run.state.nodes[waiter.nodeId];
+    const ns = waiter.nodeId ? run.state.nodes[waiter.nodeId] : null;
     if (ns) {
       delete ns.gate;
       delete ns.waitingFor;
       ns.state = "running";
+    }
+    if (waiter.orgEscalation) {
+      const esc = run.state.org?.escalation;
+      if (esc && esc.eventId === eventId) {
+        esc.status = "resolved";
+        esc.resolution = data === undefined ? {} : structuredClone(data);
+        esc.resolvedAt = run.clock();
+      }
+      emit(run, { type: "org/escalation-resolved", eventId, nodeId: null, resolution: data === undefined ? {} : structuredClone(data) });
     }
     emit(run, { type: "gate/resumed", nodeId: waiter.nodeId, eventId });
     waiter.resolve(data === undefined ? {} : structuredClone(data));
@@ -769,13 +783,15 @@ export function createRuntime(defaults = {}) {
         while (launchedIds.some((id) => run.state.nodes[id]?.state === "running")) await sleep(1);
       } else if (plan.complete) {
         settleRun(run, "completed");
-      } else if (plan.waiting.length === 0 && run.running.size === 0) {
+      } else if (plan.waiting.length === 0 && run.running.size === 0 && run.state.org?.escalation?.status !== "waiting") {
         failRun(run, "NO_PROGRESS", "没有可激活的节点、没有运行中的节点、也没有等待中的 human_gate");
       }
       if (run.state.status === "running") {
         const after = next(run.state, run.ir);
         if (after.loopActions.length === 0 && after.ready.length === 0 && after.running.length === 0 && after.waiting.length === 0) {
-          if (after.complete) settleRun(run, "completed");
+          if (run.state.org?.escalation?.status === "waiting") {
+            // 等待人工裁决（resumeGate），不判完成也不判无进展
+          } else if (after.complete) settleRun(run, "completed");
           else failRun(run, "NO_PROGRESS", "没有可激活的节点、没有运行中的节点、也没有等待中的 human_gate");
         }
       }
@@ -823,5 +839,132 @@ export function createRuntime(defaults = {}) {
     return [...runs.keys()].sort();
   }
 
-  return { start, pause, resume, stop, step, state, checkpoint, resumeGate, replay, listRuns, getRunSnapshot };
+  // ---- org 层（P3c）：返工上限 → human_gate 升级；运行时干预（审计 + 可重放，不改 IR）----
+
+  function requestRework(runId, { reason, basis, nodeId } = {}) {
+    const run = getRun(runId);
+    if (isTerminal(run.state.status)) return { ok: false, error: { code: "RUN_TERMINAL", message: "run 已结束，不能请求返工" } };
+    const org = run.state.org;
+    if (!org) return { ok: false, error: { code: "ORG_NOT_PRESENT", message: "该 run 的 IR 没有 org 层，不能请求返工" } };
+    if (typeof reason !== "string" || reason.trim() === "") {
+      return { ok: false, error: { code: "REWORK_REASON_REQUIRED", message: "返工必须给出 reason（原因）" } };
+    }
+    if (basis !== undefined && typeof basis !== "string") return { ok: false, error: { code: "REWORK_BASIS_INVALID", message: "basis 必须是字符串（裁决依据 / 验收条目）" } };
+    if (nodeId !== undefined && !run.nodeMap.has(nodeId)) return { ok: false, error: { code: "ORG_NODE_UNKNOWN", message: `节点不存在：${nodeId}` } };
+    const rework = org.rework;
+    rework.count += 1;
+    const record = { seq: rework.count, count: rework.count, at: run.clock(), ...(nodeId !== undefined ? { nodeId } : {}), reason, ...(basis !== undefined ? { basis } : {}) };
+    rework.history.push(record);
+    if (rework.count <= rework.maxTimes) {
+      const remaining = rework.maxTimes - rework.count;
+      emit(run, { type: "org/rework", ...record, remaining, maxTimes: rework.maxTimes, backTo: rework.backTo });
+      return { ok: true, action: "rework", count: rework.count, remaining, maxTimes: rework.maxTimes, backTo: rework.backTo, rework: structuredClone(rework) };
+    }
+    // 超过上限（默认 maxTimes=2）：自动升级到人工裁决（与 human_gate 共用 resumeGate 的 eventId + data）
+    if (org.escalation && org.escalation.status === "waiting") {
+      emit(run, { type: "org/escalation-requested-again", ...record, eventId: org.escalation.eventId });
+      return { ok: true, action: "escalated", alreadyWaiting: true, count: rework.count, maxTimes: rework.maxTimes, escalation: structuredClone(org.escalation), rework: structuredClone(rework) };
+    }
+    org.escalationSeq += 1;
+    const eventId = `org-escalation:${run.runId}:${org.escalationSeq}`;
+    const question = `返工次数已达上限（${rework.maxTimes} 次），自动升级人工裁决：请决定接受现状、允许继续返工，或终止本次 run。最近原因：${reason}`;
+    const escalation = {
+      status: "waiting",
+      eventId,
+      question,
+      count: rework.count,
+      maxTimes: rework.maxTimes,
+      reason,
+      ...(basis !== undefined ? { basis } : {}),
+      ...(nodeId !== undefined ? { nodeId } : {}),
+      requestedAt: run.clock(),
+      resolution: null
+    };
+    org.escalation = escalation;
+    const currentEsc = escalation;
+    run.gateWaiters.set(eventId, {
+      nodeId: null,
+      orgEscalation: true,
+      resolve: () => {},
+      reject: (err) => {
+        if (currentEsc.status === "waiting") {
+          currentEsc.status = "cancelled";
+          currentEsc.resolution = { cancelled: true, reason: String(err?.message ?? err) };
+        }
+      }
+    });
+    emit(run, { type: "org/escalation", eventId, question, ...record, remaining: 0, maxTimes: rework.maxTimes });
+    return { ok: true, action: "escalated", count: rework.count, maxTimes: rework.maxTimes, escalation: structuredClone(escalation), rework: structuredClone(rework) };
+  }
+
+  function intervene(runId, intervention = {}) {
+    const run = getRun(runId);
+    if (isTerminal(run.state.status)) return { ok: false, error: { code: "RUN_TERMINAL", message: "run 已结束，不能干预" } };
+    const org = run.state.org;
+    if (!org) return { ok: false, error: { code: "ORG_NOT_PRESENT", message: "该 run 的 IR 没有 org 层" } };
+    const type = intervention?.type;
+    const at = run.clock();
+    const by = typeof intervention.by === "string" && intervention.by ? intervention.by : "user";
+    const def = org.definition;
+    const roles = Array.isArray(def.roles) ? def.roles : [];
+    const phases = Array.isArray(def.phases) ? def.phases : [];
+    const audit = (entry) => {
+      org.interventionSeq += 1;
+      const record = { seq: org.interventionSeq, at, by, ...entry };
+      org.interventions.push(record);
+      emit(run, { type: "run/intervene", intervention: record });
+      return record;
+    };
+    if (type === "reassign-role") {
+      const { nodeId, roleId } = intervention;
+      if (!run.nodeMap.has(nodeId)) return { ok: false, error: { code: "ORG_NODE_UNKNOWN", message: `节点不存在：${nodeId}` } };
+      if (!roles.some((r) => r.id === roleId)) return { ok: false, error: { code: "ORG_ROLE_UNKNOWN", message: `角色未在 org.roles 声明：${roleId}` } };
+      const previousRole = org.roleOverrides[nodeId] ?? run.nodeMap.get(nodeId).role ?? null;
+      org.roleOverrides[nodeId] = roleId;
+      const record = audit({ type, nodeId, roleId, previousRole });
+      return { ok: true, intervention: record, role: orgRoleForNode(run.state, run.nodeMap.get(nodeId)) };
+    }
+    if (type === "force-phase") {
+      const { phase } = intervention;
+      if (!phases.some((p) => p && p.name === phase)) return { ok: false, error: { code: "ORG_PHASE_UNKNOWN", message: `阶段不存在：${phase}` } };
+      const previousPhase = org.currentPhase;
+      org.currentPhase = phase;
+      const record = audit({ type, phase, previousPhase });
+      return { ok: true, intervention: record, currentPhase: phase };
+    }
+    if (type === "takeover") {
+      const { nodeId } = intervention;
+      if (!run.nodeMap.has(nodeId)) return { ok: false, error: { code: "ORG_NODE_UNKNOWN", message: `节点不存在：${nodeId}` } };
+      org.takeovers[nodeId] = true;
+      const record = audit({ type, nodeId });
+      return { ok: true, intervention: record };
+    }
+    if (type === "switch-org") {
+      const newOrg = intervention.org;
+      const check = validateOrg({ nodes: run.ir.nodes, org: newOrg });
+      if (!check.ok) return { ok: false, error: { code: "ORG_INVALID", message: "新 org 不通过校验，切换被拒绝", details: check.errors } };
+      const previousPattern = org.pattern;
+      const previousVersion = org.version;
+      org.definition = structuredClone(newOrg);
+      org.pattern = newOrg.pattern ?? null;
+      org.version = newOrg.version ?? null;
+      const newPhases = Array.isArray(newOrg.phases) ? newOrg.phases : [];
+      if (newPhases.length === 0) org.currentPhase = null;
+      else if (!newPhases.some((p) => p.name === org.currentPhase)) org.currentPhase = newPhases[0].name;
+      org.rework.maxTimes = Number.isInteger(newOrg.rework?.maxTimes) ? newOrg.rework.maxTimes : 2;
+      org.rework.backTo = newOrg.rework?.backTo ?? null;
+      for (const [nid, rid] of Object.entries(org.roleOverrides)) {
+        if (!newOrg.roles.some((r) => r.id === rid)) delete org.roleOverrides[nid];
+      }
+      const record = audit({ type: "switch-org", pattern: org.pattern, version: org.version, previousPattern, previousVersion });
+      return { ok: true, intervention: record, pattern: org.pattern };
+    }
+    return { ok: false, error: { code: "INTERVENTION_UNKNOWN", message: `未知干预类型：${String(type)}（支持 reassign-role / force-phase / takeover / switch-org）` } };
+  }
+
+  function switchOrg(runId, newOrg) {
+    return intervene(runId, { type: "switch-org", org: newOrg });
+  }
+
+  return { start, pause, resume, stop, step, state, checkpoint, resumeGate, replay, listRuns, getRunSnapshot, requestRework, intervene, switchOrg };
 }

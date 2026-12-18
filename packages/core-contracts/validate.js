@@ -6,6 +6,9 @@
 import { readFileSync } from "node:fs";
 import { makeError, makeWarning } from "./errors.js";
 import { checkSchema, isPlainObject } from "./schema-lite.js";
+import { validateOrg } from "./validate-org.js";
+
+export { validateOrg, ORG_PATTERNS } from "./validate-org.js";
 
 export const IR_SCHEMA = JSON.parse(readFileSync(new URL("./ir.schema.json", import.meta.url), "utf8"));
 
@@ -855,6 +858,13 @@ export function validateIR(ir, options = {}) {
   for (const s of structural) {
     if (dedicated.some((d) => relatedPath(d.path, s.path))) continue;
     errors.push(makeError("FORGE_E_STRUCTURE", s.path, `结构不合法（${s.keyword}）：${s.message}`));
+  }
+
+  // ---- 14. org 层（P3c）：只有 IR 声明了 org 时才检查（无 org 的 IR 行为不变） ----
+  const orgResult = validateOrg(ir);
+  if (orgResult.present) {
+    for (const e of orgResult.errors) errors.push(e);
+    for (const w of orgResult.warnings) warnings.push(w);
   }
 
   return { ok: errors.length === 0, errors, warnings };
