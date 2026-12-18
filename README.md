@@ -478,15 +478,18 @@ DSH 宿主薄封装（按 Q7 放 P1 之后）、真实 runtime / 适配器 / UI 
 
 ### 11.2 安装状态与方式
 
-- **截至 2026-12-18 未安装进任何 DSH profile**（避免改动正在运行的 desktop profile 与会话）；已用 fake ctx 验证注册 / 卸载 / 执行与输入解析（`test/dsh-plugin.test.js`，10 个用例）。
-- 安装：bundle 已声明 `dsh.bundle.patch = ./cordis.patch.yml`，可由 DSH 的 `plugin_manager` 的 `install_bundle` 指向本包（本地路径）；或参考本机 desktop profile 的 `link:` 写法把 `dsh-spinner` 加入 profile 依赖与 `dsh.profile.bundles` 后重载。**安装后建议新开会话验证工具出现；不要为验证中断当前会话。**
+- **2026-12-18 已安装进 desktop profile**：对本地包目录执行 `plugin_manager.install_bundle` 一次成功（`application: applied`，无需重启）——profile `package.json` 出现 `"dsh-spinner": "link:D:/86135/Documents/dsh/workspace/dsh-spinner"` 且 bundles 列表加入 `dsh-spinner`；当前会话的工具列表已出现 `spinner_validate / spinner_compile / spinner_project`。
+- 卸载 / 禁用：用 `plugin_manager` 的卸载动作，或在 profile 的 `cordis.patch.yml` 写 `- id: spinner / disabled: true`。fake ctx 的注册 / 卸载 / 输入解析测试（`test/dsh-plugin.test.js`，10 个用例）继续有效。
 - 只读边界：三个工具不写任何文件（只读取指定 IR / 内置模板）；`file` 可读宿主进程有权限读的 IR 文件，属正常的本地配置信任边界。
 
 ### 11.3 验证
 
 - 全套测试：**212 项，211 通过、1 跳过、0 失败**（P1.5 新增 10 项 `test/dsh-plugin.test.js`）。
 - 已实测：`import("dsh-spinner")` → `name=dsh-spinner`、`apply=function`、`PLUGIN_VERSION=0.3.0`；`import("dsh-spinner/validate")` 默认导出仍为函数；`dsh-spinner/authoring/compiler` 等子路径可导入。
-- 没有在真实 DSH 宿主里热加载 / 实际调用这三个工具（未安装）；若安装后 API 有出入，只需调整 `src/dsh/plugin.js` 一个文件。
+- **真实宿主实测（2026-12-18，desktop profile，`application: applied`）**：
+  - `spinner_validate {template:"feature-slice", gate:true}` → `ok:true, gate:true, errors:[], warnings:[], contractHash:sha256:ef2f77e8…cf7d`
+  - `spinner_project {template:"research-brief", format:"mermaid"}` → `ok:true, format:"mermaid"`，输出 19 个节点 + 37 条边的 flowchart，首行 `flowchart TD`
+  - `spinner_compile {template:"feature-slice", dialect:"deepseek", gate:true, now:"2026-12-18T00:00:00.000Z"}` → `ok:true`，1 份产物，`contractHash` 同上，`tokenEstimate:2475`，`generatedAt` 为传入值，6 个节点 prompt
 
 ### 11.4 明确不做
 
