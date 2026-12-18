@@ -1,7 +1,7 @@
 {
   "name": "dsh-spinner",
-  "version": "0.7.0",
-  "description": "dsh-spinner：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 八方言编译器与自定义方言加载 / 投影 / 启动模板 + DSH Host 薄封装 + forge-runtime（调度器 / runState / auto-wire / subagent、human_gate、tool、http 适配器 / 单环 / join outputMapping）+ P3c org 层（flat / phased / pair、裁判独立、返工升级、干预审计）",
+  "version": "0.8.0",
+  "description": "dsh-spinner：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 八方言编译器与自定义方言加载 / 投影 / 启动模板 + DSH Host 薄封装 + forge-runtime（调度器 / runState / auto-wire / subagent、human_gate、tool、http 适配器 / 单环 / join outputMapping）+ P3c/P3d org 层（flat / phased / pair / editor-review / council、council-v1 权重与计票、裁判独立、返工升级、干预审计）",
   "repository": {
     "type": "git",
     "url": "https://github.com/382quaii/dsh-spinner.git"
@@ -38,6 +38,7 @@
     "./runtime/expr": "./packages/forge-runtime/expr.js",
     "./runtime/mapping": "./packages/forge-runtime/mapping.js",
     "./org": "./packages/forge-org/index.js",
+    "./org/council": "./packages/forge-org/council.js",
     "./templates/*": "./templates/*",
     "./plugin": "./src/dsh/plugin.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
@@ -57,7 +58,8 @@
     "P2-completion-report.md",
     "P3a-completion-report.md",
     "P3b-completion-report.md",
-    "P3c-completion-report.md"
+    "P3c-completion-report.md",
+    "P3d-completion-report.md"
   ],
   "dsh": {
     "bundle": {

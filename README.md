@@ -1,6 +1,6 @@
-# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime + P3a + P3b（八方言与自定义方言加载）+ P3c（org 层）
+# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime + P3a + P3b（八方言与自定义方言加载）+ P3c/P3d（org 层五模式）
 
-> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）；P2 交付 **`forge-runtime`**（调度器 `next(state, ir)`、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算）；P3a 对齐 **join 输出映射**（`node.outputMapping` 纳入契约边界、内置求值器、三个模板的 join 显式映射）并补齐 **`tool` / `http` 适配器**；P3b 补齐 **五个方言（gemini / kimi / qwen / grok / generic）→ 共 8 个内置方言** + **自定义方言加载器**（字段完整 + 契约一致性检查，`~/.dsh/forge/dialects/*.json`）；P3c 交付 **org 层**（flat / phased / pair 模式、角色与阶段、裁判独立校验、返工上限自动升级 human_gate、运行时干预审计与重放、org 切换不改 flow IR）。
+> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）；P2 交付 **`forge-runtime`**（调度器 `next(state, ir)`、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算）；P3a 对齐 **join 输出映射**（`node.outputMapping` 纳入契约边界、内置求值器、三个模板的 join 显式映射）并补齐 **`tool` / `http` 适配器**；P3b 补齐 **五个方言（gemini / kimi / qwen / grok / generic）→ 共 8 个内置方言** + **自定义方言加载器**（字段完整 + 契约一致性检查，`~/.dsh/forge/dialects/*.json`）；P3c 交付 **org 层**（flat / phased / pair 模式、角色与阶段、裁判独立校验、返工上限自动升级 human_gate、运行时干预审计与重放、org 切换不改 flow IR）；P3d 补齐 **editor-review 与 council 模式**（council-v1 权重公式、open 理由聚类计票 / binary 盲投、平票交 human_gate）。
 > 纯 JavaScript（Node ≥ 20，ESM），**零运行时依赖**；不联网、不调用模型、不执行子进程、不执行 IR。
 > 单源规范：`../dsh-forge-architecture.md`（主规范）；入口清单：`../dsh-forge-P0-handoff.md`。二者冲突时以主规范为准。
 > **名称**：项目与 npm 包名是 `dsh-spinner`（2026-12-17 由 `dsh-forge` 改名；GitHub 仓库 `382quaii/dsh-spinner`）。主规范的文件名、架构层固有的 `forge-*` 包目录、`FORGE_E_*` 错误码与 CLI 命令 `forge-validate` 沿用原名，不在改名范围。
@@ -36,7 +36,8 @@ dsh-spinner/
 │  │  └─ explain.js         # explain(verdict) -> string
 │  ├─ forge-org/            # P3c：org 层（角色 / 阶段 / 裁判 / 返工）
 │  │  ├─ index.js           # 导出 applyOrgPattern / buildOrgPattern / createOrgState 等（"./org"）
-│  │  ├─ patterns.js        # flat / phased / pair 模式构造 + 角色归属（不改入参、不改 flow 契约）
+│  │  ├─ patterns.js        # flat / phased / pair / editor-review / council 五种模式构造 + 角色归属（不改入参、不改 flow 契约）
+│  │  ├─ council.js         # P3d：council-v1 权重（computeCouncilWeights）、计票（tallyCouncilVotes）、平票 human_gate
 │  │  └─ state.js           # state.org 初始化与角色解析（roleOverrides 优先）
 │  ├─ forge-runtime/        # P2：运行时（调度器 / 状态机 / 适配器 / auto-wire）
 │  │  ├─ index.js           # createRuntime + 默认单例 + 全部导出（"./runtime"）
@@ -63,18 +64,20 @@ dsh-spinner/
 │  ├─ P2-runtime.md         # P2：runtime 契约、调度语义、适配器、限制
 │  ├─ P3-align-adapters.md  # P3a：join 输出映射语法、tool/http 适配器契约
 │  ├─ P3b-dialects.md       # P3b：八个内置方言、自定义方言格式与加载规则
-│  └─ P3c-org.md            # P3c：org 层结构、模式、校验、返工升级、干预
-├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin；P2：p2.*；P3a：p3.*；P3b：p3b.*；P3c：p3c.org）
+│  ├─ P3c-org.md            # P3c：org 层结构、模式、校验、返工升级、干预
+│  └─ P3d-org-modes.md      # P3d：editor-review / council 模式、council-v1 权重与计票
+├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin；P2：p2.*；P3a：p3.*；P3b：p3b.*；P3c：p3c.org；P3d：p3d.org-modes）
 ├─ README.md
 ├─ P0-completion-report.md
 ├─ P1-completion-report.md
 ├─ P2-completion-report.md
 ├─ P3a-completion-report.md
 ├─ P3b-completion-report.md
-└─ P3c-completion-report.md
+├─ P3c-completion-report.md
+└─ P3d-completion-report.md
 ```
 
-**仍未包含**：其余 17 个模板、org 层的 editor-review / council 模式与 org 图表 UI、`bounds.retries` 重试策略、`contractTests` 的真实模型重跑、UI / 画布 / 设置页、评测 / 漂移 / 市场。P2/P3a 的 runtime 只做图调度、状态机与适配器层：不调用模型、不起子进程（真正执行交给注入的适配器；tool 执行器 / fetch 由宿主提供）；DSH 薄封装仍只有三个只读工具（不含 systemPrompt 注入、UI 面板、自动调度）。
+**仍未包含**：其余 17 个模板、org 图表 UI、返工自动回滚重做、`bounds.retries` 重试策略、`contractTests` 的真实模型重跑、UI / 画布 / 设置页、评测 / 漂移 / 市场。P2/P3a 的 runtime 只做图调度、状态机与适配器层：不调用模型、不起子进程（真正执行交给注入的适配器；tool 执行器 / fetch 由宿主提供）；DSH 薄封装仍只有三个只读工具（不含 systemPrompt 注入、UI 面板、自动调度）。
 
 ---
 
@@ -358,9 +361,9 @@ console.log(explain(verdict));
 
 ## 9. 当前状态
 
-- 版本 `0.7.0`（P0 + P1 + P1.5 + P2 runtime + P3a + P3b + P3c org）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
-- 测试：274 个用例（P0 145 + P1 57 + P1.5 10 + P2 22 + P3a 20 + P3b 9 + P3c 11）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（273 通过）。
-- P0 见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11；P2 见 `P2-completion-report.md`、`docs/P2-runtime.md`、§12；P3a 见 `P3a-completion-report.md`、`docs/P3-align-adapters.md`、§13；P3b 见 `P3b-completion-report.md`、`docs/P3b-dialects.md`、§14；P3c 见 `P3c-completion-report.md`、`docs/P3c-org.md`、§15。
+- 版本 `0.8.0`（P0 + P1 + P1.5 + P2 runtime + P3a + P3b + P3c + P3d）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
+- 测试：282 个用例（P0 145 + P1 57 + P1.5 10 + P2 22 + P3a 20 + P3b 9 + P3c 11 + P3d 8）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（281 通过）。
+- P0 见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11；P2 见 `P2-completion-report.md`、`docs/P2-runtime.md`、§12；P3a 见 `P3a-completion-report.md`、`docs/P3-align-adapters.md`、§13；P3b 见 `P3b-completion-report.md`、`docs/P3b-dialects.md`、§14；P3c 见 `P3c-completion-report.md`、`docs/P3c-org.md`、§15；P3d 见 `P3d-completion-report.md`、`docs/P3d-org-modes.md`、§16。
 
 ---
 
@@ -767,10 +770,12 @@ const r = applyOrgPattern(ir, "pair", { judgeNodeIds: ["review_draft"] });
 | `flat` | `main`（执行者，可用 `options.roleId / roleName / duty` 改名） | 所有节点 → `main`；无汇报线、无 judge / phases | 简单并行的最低成本：扇出后直接汇总 |
 | `pair` | `main`（主执行者）、`reviewer`（审阅者，只读裁判） | 裁判节点（`options.judgeNodeIds` 或 `isJudge:true`）→ `reviewer`，其余 → `main`；phase `work`；`judge {roleId:"reviewer",onlyRead:true}`；`approvalPoints:[{phase:"work",approver:"main"}]`；`rework {maxTimes:2, backTo:"main"}` | 高风险小任务：主执行 + 独立审阅互检 |
 | `phased` | `lead`（统筹）、`explorer`（探索）、`builder`（构建）、`judge`（独立裁判）；explorer/builder `reportsTo:"lead"`，judge 无上级 | 裁判节点 → `judge`；`options.exploreNodeIds` → `explorer`；其余 → `builder`；phases `explore → build → judge`（entry/exit/ownerRoles）；`approvalPoints:[{phase:"judge",approver:"lead"}]`；`rework {maxTimes:2, backTo:"build"}` | 研究/证明/复杂修复：探索 → 构建 → 独立裁判 → 超限返工升级 |
+| `editor-review` | `producer`（生产者）、`editor`（编辑，只读裁判）、`signer`（签发人） | 裁判节点 → `editor`；`options.signOffNodeIds`（默认：`human_gate` 节点）→ `signer`；其余 → `producer`；phases `draft → edit → signoff`；judge `{roleId:"editor",onlyRead:true}`；`approvalPoints:[{phase:"signoff",approver:"signer"}]`；`rework {maxTimes:2, backTo:"draft"}` | 内容 / 文档 / 代码评审：生产者 + 独立编辑审阅 + 最终签署 |
+| `council` | `chair`（主持人，只读裁判）+ `member_1..N`（默认 N=3，或 `options.members` 自定义成员） | 裁判节点 → `chair`；`options.nodeRoles` 可显式把节点分配给各成员；其余 → 第一个成员；phase `vote`；judge `{roleId:"chair",onlyRead:true}`；`approvalPoints:[{phase:"vote",approver:"chair"}]`；`rework {maxTimes:2, backTo:"vote"}` | 选项选择 / 事实核查 / 评审：N 个独立角色投票，计票与权重由 `council.js` 提供（见 §16） |
 
 - `applyOrgPattern` 是纯函数：不修改入参，返回新 IR；`options.judgeNodeIds` 会同时把对应节点标 `isJudge:true`；`options.exploreNodeIds` 仅 phased 使用；`maxTimes / backTo / version` 可配。
 - 前置条件不满足时返回 `{ok:false, errors}`：`ORG_PATTERN_UNKNOWN`、`ORG_PATTERN_NEEDS_JUDGE`、`ORG_NODE_UNKNOWN`、`ORG_INVALID_OPTIONS`，或 `validateOrg` 的 `FORGE_E_*`。
-- `ORG_PATTERNS = ["flat","phased","pair"]`；`editor-review` / `council` 尚未实现。org 层不改变 flow 的调度（角色只作为上下文/审计，真正执行仍由适配器负责）。
+- `ORG_PATTERNS = ["flat","phased","pair","editor-review","council"]`（后两种由 P3d 补齐，见 §16）。org 层不改变 flow 的调度（角色只作为上下文/审计，真正执行仍由适配器负责）。
 
 ### 15.3 运行时：状态、角色与返工升级
 
@@ -792,4 +797,61 @@ const r = applyOrgPattern(ir, "pair", { judgeNodeIds: ["review_draft"] });
 
 ### 15.4 测试
 
-`test/p3c.org.test.js`（11）：无 org 全放行 + 三模式结构；org 结构非法（14 种，含 reportsTo 成环 / phased 缺 phases）；角色缺失/未声明拒绝；裁判冲突（同时生产 / isJudge 未标 / isJudge 归属错 / 汇报上级 / onlyRead=false）；applyOrgPattern 纯函数 + 契约哈希/manifest 不变 + 选项错误；运行时 state.org 初始化与 ctx.role；干预审计/改派/切阶段/接管/未知类型/终态拒绝/replay 保留；switchOrg 不改 flow IR + 非法新 org 拒绝；返工 1→2→3 超限升级 + resumeGate 解除 + 缺 reason 拒绝；autoRun 下升级等待阻断完成直到 resumeGate；无 org 的请求错误。全套 274 项（273 通过 + 1 沙箱跳过）。
+`test/p3c.org.test.js`（11）：无 org 全放行 + 模式结构；org 结构非法（14 种，含 reportsTo 成环 / phased 缺 phases）；角色缺失/未声明拒绝；裁判冲突（同时生产 / isJudge 未标 / isJudge 归属错 / 汇报上级 / onlyRead=false）；applyOrgPattern 纯函数 + 契约哈希/manifest 不变 + 选项错误；运行时 state.org 初始化与 ctx.role；干预审计/改派/切阶段/接管/未知类型/终态拒绝/replay 保留；switchOrg 不改 flow IR + 非法新 org 拒绝；返工 1→2→3 超限升级 + resumeGate 解除 + 缺 reason 拒绝；autoRun 下升级等待阻断完成直到 resumeGate；无 org 的请求错误。（P3c 当时全套 274：273 通过 + 1 沙箱跳过；P3d 后 282。）
+
+---
+
+## 16. P3d：org 剩余模式 editor-review / council（v0.8.0）
+
+补齐主规范 §6.4 的五个 org 模式中剩余的两个，实现 `council-v1` 权重公式与计票。设计见 `docs/P3d-org-modes.md`，验收见 `P3d-completion-report.md`。
+
+### 16.1 `editor-review`
+
+`applyOrgPattern(ir, "editor-review", { judgeNodeIds?, signOffNodeIds?, maxTimes?, backTo?, version? })` → 新 IR：
+
+- 角色：`producer`（生产者，承担初稿与修订）、`editor`（编辑 / 独立审阅者，只读裁判）、`signer`（签发人，最终签署）。三角色 `reportsTo: null`（互不为上级；editor 不可能是生产方的上级）。
+- 节点归属：裁判节点（`judgeNodeIds` 或 `isJudge:true`，必填至少一个）→ `editor`；`signOffNodeIds`（可选；**默认**：`kind === "human_gate"` 或 `impl === "human_gate"` 且未被指定为裁判的节点）→ `signer`；其余 → `producer`。`signOffNodeIds` 与裁判节点重叠 → `ORG_INVALID_OPTIONS`。
+- phases：`draft`（任务开始 → 初稿完成，ownerRoles [producer]）→ `edit`（初稿提交 → 审阅完成，[editor]）→ `signoff`（审阅通过 → 签署完成，[signer]）。
+- judge `{roleId:"editor", onlyRead:true}`；approvalPoints `[{phase:"signoff", approver:"signer"}]`；rework `{maxTimes:2, backTo:"draft"}`（可配）。
+- 校验：validateOrg 对 `pattern === "editor-review"` 要求 ≥2 角色、合法 judge、非空 phases、rework；否则 `FORGE_E_ORG_INVALID`。
+- 静态校验不改 flow：contractHash / manifest.version / 原 IR 不变；在 `repair-review-merge` 模板上套用示例：`verify` → editor，`human_confirm` → signer，其余 producer，`validateIR` 仍通过。
+
+### 16.2 `council`
+
+`applyOrgPattern(ir, "council", { memberCount?, members?, nodeRoles?, judgeNodeIds?, chairName?, maxTimes?, backTo?, version? })` → 新 IR：
+
+- 角色：`chair`（主持人，只读裁判，负责计票/裁决；平票交 human_gate）+ 成员：
+  - 默认 `memberCount = 3` → `member_1..member_3`，名称 `成员 1..3`；
+  - `options.members`：字符串数组（显示名，id 自动 `member_1..N`）或 `{id?, name}` 对象数组；至少 2 个成员，id 唯一且不能为 `chair`。
+- 节点归属：裁判节点（`judgeNodeIds` 或已有 `isJudge:true`，**可为空**）→ `chair`；`options.nodeRoles`（`{nodeId: roleId}`）显式分配；其余 → 第一个成员（默认即 `member_1`）。`nodeRoles` 引用不存在角色 → `ORG_ROLE_UNKNOWN`；不存在节点 → `ORG_NODE_UNKNOWN`；把非裁判节点派给 `chair` → `ORG_INVALID_OPTIONS`。
+- phase：`vote`（问题分发 → 计票完成，ownerRoles = 全体成员 + chair）；judge `{roleId:"chair", onlyRead:true}`；approvalPoints `[{phase:"vote", approver:"chair"}]`；rework `{maxTimes:2, backTo:"vote"}`。
+- 校验：`pattern === "council"` 要求 ≥2 角色、合法 judge、非空 phases、rework。chair 可以没有节点（只是主持角色）；成员独立、互不汇报（reportsTo null）。
+
+### 16.3 `council-v1` 权重与计票（`packages/forge-org/council.js`）
+
+```js
+import { computeCouncilWeights, tallyCouncilVotes, normalizeCouncilReason, COUNCIL_WEIGHT_FORMULA_VERSION } from "dsh-spinner/org";
+// 或 dsh-spinner/org/council
+```
+
+**权重** `computeCouncilWeights(participants, options?)` → `{ok, formulaVersion:"council-v1", weights:{roleId: w}, audit:[{roleId,q,n,qhat,weight}], coldStart, qbar, constants:{k,prior,gamma,min,max}, sliceId, taskClass, modality}`：
+
+1. `participants`：`[{roleId, q?, n}]`；每角色一条、roleId 不重；`n ≥ 0` 整数；`n > 0` 时 `q ∈ [0,1]`。
+2. 小样本收缩：`qhat = (n*q + k*prior)/(n+k)`，`k=3, prior=0.5`；`n=0` 时 `qhat = prior`。
+3. **冷启动**：全部 `n=0` 或所有 `qhat` 相同 → 全员 `w=1`（`coldStart:true`）；`n=0` 的个别成员自身 `w=1`。
+4. 否则 `qbar = mean(非零 qhat)`，`r_i = qhat_i / qbar`，`w_i = clamp(r_i^0.7, 0.5, 2.0)`（`γ=0.7`）。
+5. `audit` 记录每个角色的 `q, n, qhat, weight`；`sliceId / taskClass / modality` 原样记录（同一 `taskClass × modality` 切片）。
+
+**计票** `tallyCouncilVotes({mode, votes, weights?, options?, weightInfo?})` → `{ok, mode, formulaVersion, weightFormulaVersion, weightsUsed, options:[{option, score, clusters?, votes}], winner, tie, tiedOptions, escalatedToHumanGate, tieBreaker, weightInfo, audit:{formulaVersion, voteCount, clusters, votes}}`：
+
+- 每角色一票（重复 → `COUNCIL_DUPLICATE_VOTE`）；无票 → `COUNCIL_NO_VOTES`；`option` 必须属于 `options`（省略时由选票推导）。
+- `weights`：`{roleId: w}`（默认 1；权重应为 `computeCouncilWeights().weights`，传 `weightInfo` 时其 `formulaVersion` 记入 `weightFormulaVersion` 与 audit）。`mode` 仅 `open` / `binary`。
+- **`open`（多选项）**：同一选项内按理由聚类——`reasonCluster`（显式给出）优先；否则规范化理由文本 `normalizeCouncilReason`（NFKC、小写、去空白与标点）相同视为同一簇；空理由各自独立成簇。每簇 `weight = max(成员权重)`，`members` 列出成员；每选项 `score = Σ 簇权重`；`clusters` 明细在结果里。`audit.clusters` 并列全部簇。
+- **`binary`（盲投）**：恰好两个选项；不聚类、不看理由；每票按角色权重直接计入所属选项。
+- **平票**：最高分并列 → `winner:null, tie:true, escalatedToHumanGate:true, tieBreaker:"human_gate", tiedOptions:[...]`；唯一最高 → `winner`、`tie:false`、`escalatedToHumanGate:false`、`tieBreaker:null`。**本模块不自动调用 runtime**；调用方看到 `escalatedToHumanGate` 后自行升级 human_gate（或后续接 `resumeGate`）。
+- 错误码：`COUNCIL_NO_PARTICIPANTS / COUNCIL_INVALID_PARTICIPANT / COUNCIL_NO_VOTES / COUNCIL_INVALID_VOTE / COUNCIL_DUPLICATE_VOTE / COUNCIL_INVALID_WEIGHT / COUNCIL_INVALID_MODE / COUNCIL_INVALID_OPTIONS / COUNCIL_BINARY_REQUIRES_TWO_OPTIONS`。
+- 权重公式版本常量 `COUNCIL_WEIGHT_FORMULA_VERSION = "council-v1"`；公式只改版本号，不改历史记录（记录里带版本）。基础分公式 v0.1（`f(x)=e^{-0.5945 x^{0.75}}`、尾部截断）**未实现**（主规范说 P∞ 前只保留规范）。
+
+### 16.4 测试
+
+`test/p3d.org-modes.test.js`（8）：五模式清单 + editor-review/council 构造与契约不变 + repair 模板 human_gate 默认归 signer；editor-review 错误与 validateOrg 结构要求；council 成员选项与 nodeRoles 错误；权重公式数值 / audit / 冷启动 / n=0 / 范围 / 非法输入；open 理由聚类与簇最大权重；平票（open/binary）与 binary 票数胜出；tally 错误路径；runtime `ctx.role` 跟随 council nodeRoles 分配。全套 282 项（281 通过 + 1 沙箱跳过）。

@@ -28,6 +28,18 @@ function resolveExploreIds(ir, options) {
   return { ok: true, ids: [...new Set(options.exploreNodeIds)] };
 }
 
+function resolveSignOffIds(ir, options, judgeSet) {
+  const nodes = isNodeList(ir.nodes) ? ir.nodes : [];
+  if (Array.isArray(options.signOffNodeIds) && options.signOffNodeIds.length > 0) {
+    const seen = new Set(nodes.map((n) => n?.id));
+    const missing = options.signOffNodeIds.filter((id) => !seen.has(id));
+    if (missing.length > 0) return { ok: false, errors: [bad("ORG_NODE_UNKNOWN", "options.signOffNodeIds", `signOffNodeIds 引用了不存在的节点：${missing.join("、")}`)] };
+    return { ok: true, ids: [...new Set(options.signOffNodeIds)] };
+  }
+  // 默认：human_gate 节点（未被指定为裁判的）由签发人角色负责签署
+  return { ok: true, ids: nodes.filter((n) => (n.kind === "human_gate" || n.impl === "human_gate") && !judgeSet.has(n.id)).map((n) => n.id) };
+}
+
 /**
  * 构造模式对应的 org 对象（不改 ir）。
  * @returns {{ok:true, org:object, assignments:Record<string,string>} | {ok:false, errors:object[]}}
@@ -55,11 +67,99 @@ export function buildOrgPattern(pattern, ir, options = {}) {
     for (const n of nodes) assignments[n.id] = roleId;
     return { ok: true, org, assignments };
   }
-  // pair / phased 都需要裁判节点（isJudge:true 或 options.judgeNodeIds）
+  // editor-review / pair / phased 都需要裁判节点（isJudge:true 或 options.judgeNodeIds）；council 的裁判（chair）可以没有节点
   const judge = resolveJudgeIds(ir, options);
   if (!judge.ok) return judge;
-  if (judge.ids.length === 0) {
+  if (judge.ids.length === 0 && pattern !== "council") {
     return { ok: false, errors: [bad("ORG_PATTERN_NEEDS_JUDGE", "judgeNodeIds", `模式 ${pattern} 需要一个裁判节点：请把某个节点标为 isJudge:true，或传 options.judgeNodeIds`)] };
+  }
+  if (pattern === "editor-review") {
+    const judgeSet = new Set(judge.ids);
+    const sign = resolveSignOffIds(ir, options, judgeSet);
+    if (!sign.ok) return sign;
+    const overlap = sign.ids.filter((id) => judgeSet.has(id));
+    if (overlap.length > 0) {
+      return { ok: false, errors: [bad("ORG_INVALID_OPTIONS", "options.signOffNodeIds", `signOffNodeIds 不能与裁判节点重叠：${overlap.join("、")}`)] };
+    }
+    const signSet = new Set(sign.ids);
+    const org = {
+      pattern: "editor-review",
+      version,
+      roles: [
+        { id: "producer", name: options.producerName ?? "生产者", duty: "产出初稿并回应审阅意见", tools: [], contextScope: {}, reportsTo: null },
+        { id: "editor", name: options.editorName ?? "编辑（独立审阅者）", duty: "独立审阅初稿并裁决 accept / reject / needs-rework（只读裁判）", tools: [], contextScope: {}, reportsTo: null },
+        { id: "signer", name: options.signerName ?? "签发人", duty: "最终签署确认，批准发布或定稿", tools: [], contextScope: {}, reportsTo: null }
+      ],
+      phases: [
+        { name: "draft", entry: "任务开始", exit: "初稿完成", ownerRoles: ["producer"] },
+        { name: "edit", entry: "初稿提交", exit: "审阅完成", ownerRoles: ["editor"] },
+        { name: "signoff", entry: "审阅通过", exit: "签署完成", ownerRoles: ["signer"] }
+      ],
+      judge: { roleId: "editor", onlyRead: true },
+      approvalPoints: [{ phase: "signoff", approver: "signer" }],
+      rework: { maxTimes, backTo: options.backTo ?? "draft" }
+    };
+    const assignments = {};
+    for (const n of nodes) assignments[n.id] = judgeSet.has(n.id) ? "editor" : signSet.has(n.id) ? "signer" : "producer";
+    return { ok: true, org, assignments };
+  }
+  if (pattern === "council") {
+    const memberSpecs = [];
+    if (Array.isArray(options.members)) {
+      if (options.members.length < 2) return { ok: false, errors: [bad("ORG_INVALID_OPTIONS", "options.members", "members 至少需要 2 个成员")] };
+      for (let i = 0; i < options.members.length; i += 1) {
+        const m = options.members[i];
+        if (typeof m === "string" && m.trim()) memberSpecs.push({ id: `member_${i + 1}`, name: m });
+        else if (m && typeof m === "object" && typeof m.name === "string" && m.name.trim()) memberSpecs.push({ id: typeof m.id === "string" && m.id.trim() ? m.id : `member_${i + 1}`, name: m.name });
+        else return { ok: false, errors: [bad("ORG_INVALID_OPTIONS", "options.members", `members[${i}] 必须是字符串或 {id?, name} 对象`)] };
+      }
+    } else {
+      const count = options.memberCount === undefined ? 3 : options.memberCount;
+      if (!Number.isInteger(count) || count < 2) return { ok: false, errors: [bad("ORG_INVALID_OPTIONS", "options.memberCount", "memberCount 必须是 ≥ 2 的整数")] };
+      for (let i = 0; i < count; i += 1) memberSpecs.push({ id: `member_${i + 1}`, name: `成员 ${i + 1}` });
+    }
+    const memberIds = memberSpecs.map((m) => m.id);
+    if (new Set(memberIds).size !== memberIds.length || memberIds.includes("chair")) {
+      return { ok: false, errors: [bad("ORG_INVALID_OPTIONS", "options.members", "成员 id 必须唯一且不能为 chair")] };
+    }
+    const nodeRoles = options.nodeRoles;
+    if (nodeRoles !== undefined && (!nodeRoles || typeof nodeRoles !== "object" || Array.isArray(nodeRoles))) {
+      return { ok: false, errors: [bad("ORG_INVALID_OPTIONS", "options.nodeRoles", "nodeRoles 必须是 {nodeId: roleId} 对象")] };
+    }
+    const roles = [
+      { id: "chair", name: options.chairName ?? "主持人", duty: "主持独立投票与计票，只读裁决（平票交 human_gate）", tools: [], contextScope: {}, reportsTo: null },
+      ...memberSpecs.map((m) => ({ id: m.id, name: m.name, duty: "独立给出结论与理由，不与其他成员交流", tools: [], contextScope: {}, reportsTo: null }))
+    ];
+    const org = {
+      pattern: "council",
+      version,
+      roles,
+      phases: [{ name: "vote", entry: "问题分发", exit: "计票完成", ownerRoles: [...memberIds, "chair"] }],
+      judge: { roleId: "chair", onlyRead: true },
+      approvalPoints: [{ phase: "vote", approver: "chair" }],
+      rework: { maxTimes, backTo: options.backTo ?? "vote" }
+    };
+    const judgeSet = new Set(judge.ids);
+    const assignments = {};
+    const nodeIds = new Set(nodes.map((n) => n.id));
+    for (const id of Object.keys(nodeRoles ?? {})) {
+      if (!nodeIds.has(id)) return { ok: false, errors: [bad("ORG_NODE_UNKNOWN", "options.nodeRoles", `nodeRoles 引用了不存在的节点：${id}`)] };
+    }
+    for (const n of nodes) {
+      if (judgeSet.has(n.id)) {
+        assignments[n.id] = "chair";
+        continue;
+      }
+      if (nodeRoles && Object.hasOwn(nodeRoles, n.id)) {
+        const rid = nodeRoles[n.id];
+        if (!roles.some((r) => r.id === rid)) return { ok: false, errors: [bad("ORG_ROLE_UNKNOWN", "options.nodeRoles", `nodeRoles.${n.id} 引用了不存在的角色：${rid}`)] };
+        if (rid === "chair") return { ok: false, errors: [bad("ORG_INVALID_OPTIONS", "options.nodeRoles", `nodeRoles.${n.id} 不能把生产节点分配给只读裁判角色 chair`)] };
+        assignments[n.id] = rid;
+        continue;
+      }
+      assignments[n.id] = memberIds[0];
+    }
+    return { ok: true, org, assignments };
   }
   if (pattern === "pair") {
     const org = {

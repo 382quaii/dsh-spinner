@@ -36,8 +36,8 @@ const phasedIr = (opts = {}) => {
   return r.ir;
 };
 
-test("validateOrg：无 org 的 IR 全部放行；三个模式构造出的 org 都通过（含 validateIR 级联）", () => {
-  assert.deepEqual([...ORG_PATTERNS], ["flat", "phased", "pair"]);
+test("validateOrg：无 org 的 IR 全部放行；五个模式构造出的 org 都通过（含 validateIR 级联）", () => {
+  assert.deepEqual([...ORG_PATTERNS], ["flat", "phased", "pair", "editor-review", "council"]);
   const plain = fixture("valid-minimal");
   assert.equal(validateOrg(plain).present, false);
   assert.equal(validateOrg(plain).ok, true);

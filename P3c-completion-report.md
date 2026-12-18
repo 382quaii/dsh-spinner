@@ -2,6 +2,7 @@
 
 - **日期**：2026-12-18
 - **版本**：`0.7.0`（P0 + P1 + P1.5 + P2 + P3a + P3b + P3c）
+- **后续**：P3d（`0.8.0`）已补齐 `editor-review` / `council` 模式与 `council-v1` 权重计票（见 `P3d-completion-report.md`）；本文中「未做 editor-review / council」的条目已由 P3d 解除。
 - **仓库**：`382quaii/dsh-spinner`；本地 `D:\86135\Documents\dsh\workspace\dsh-spinner`
 - **依据**：主规范 §6（org 层：两层图 / 六约束 / 模式 / §6.5 验收）/ §2.2 org 字段 / §2.4 Judge & Rework / §8.8 运行时干预；P2/P3b 报告「下一步：org 层（flat / phased / pair）」。
 - **本轮范围**：org 校验（validateOrg 由 validateIR 级联）、`flat / phased / pair` 模式构造、运行时 `state.org` / `ctx.role`、返工上限自动升级 human_gate、运行时干预（改派 / 切阶段 / 接管 / 切换 org）审计与重放。**不做**：editor-review / council、自动回滚重做、org 图表 UI、评分权重。

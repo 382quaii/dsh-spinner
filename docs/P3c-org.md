@@ -2,6 +2,7 @@
 
 - 日期：2026-12-18
 - 版本：`0.7.0`
+- 后续：P3d（`0.8.0`）已补齐 `editor-review` 与 `council` 模式及 `council-v1` 权重/计票，见 `docs/P3d-org-modes.md`；本文中「未实现 editor-review/council」的描述为 P3c 当时状态。
 - 依据：主规范 §6（org 两层图、约束、模式、验收）/ §2.2（org 字段）/ §2.4（Judge / Rework）；§8.8 的运行时干预要求。
 - 范围：org 静态校验（validateOrg + validateIR 级联）；`flat / phased / pair` 三种模式构造与角色归属；运行时 `state.org`、`ctx.role`、返工请求/升级 human_gate；干预（reassign-role / force-phase / takeover / switch-org）审计与重放。**不做**：editor-review / council 模式、自动回滚图重做、org 图表 UI、跨 run 的 org 权重/评分。
 

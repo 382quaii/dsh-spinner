@@ -10,8 +10,8 @@
 import { makeError } from "./errors.js";
 import { isPlainObject } from "./schema-lite.js";
 
-export const ORG_PATTERNS = Object.freeze(["flat", "phased", "pair"]);
-export const ORG_MIN_ROLES = Object.freeze({ flat: 1, phased: 2, pair: 2 });
+export const ORG_PATTERNS = Object.freeze(["flat", "phased", "pair", "editor-review", "council"]);
+export const ORG_MIN_ROLES = Object.freeze({ flat: 1, phased: 2, pair: 2, "editor-review": 2, council: 2 });
 
 const nonEmptyString = (v) => typeof v === "string" && v.trim().length > 0;
 
@@ -30,7 +30,7 @@ export function validateOrg(ir) {
     return { ok: false, errors, warnings, present: true };
   }
 
-  if (org.pattern !== undefined && !nonEmptyString(org.pattern)) errors.push(err("FORGE_E_ORG_INVALID", "org.pattern", "org.pattern 必须是非空字符串（如 flat / phased / pair）"));
+  if (org.pattern !== undefined && !nonEmptyString(org.pattern)) errors.push(err("FORGE_E_ORG_INVALID", "org.pattern", "org.pattern 必须是非空字符串（如 flat / phased / pair / editor-review / council）"));
   if (org.version !== undefined && !nonEmptyString(org.version)) errors.push(err("FORGE_E_ORG_INVALID", "org.version", "org.version 必须是非空字符串"));
 
   // ---- roles ----
@@ -168,13 +168,13 @@ export function validateOrg(ir) {
 
   // ---- 模式最小结构 ----
   if (nonEmptyString(org.pattern)) {
-    if (org.pattern === "phased" || org.pattern === "pair") {
+    if (org.pattern === "phased" || org.pattern === "pair" || org.pattern === "editor-review" || org.pattern === "council") {
       if (roles && roles.length < 2) errors.push(err("FORGE_E_ORG_INVALID", "org.roles", `pattern=${org.pattern} 至少需要 2 个角色`));
       if (!judgeRoleId) errors.push(err("FORGE_E_ORG_INVALID", "org.judge", `pattern=${org.pattern} 必须声明合法的 org.judge（独立只读裁判）`));
     }
-    if (org.pattern === "phased") {
-      if (!phases || phases.length === 0) errors.push(err("FORGE_E_ORG_INVALID", "org.phases", "pattern=phased 必须声明非空的 phases（探索 → 构建 → 裁判 → 回退）"));
-      if (org.rework === undefined) errors.push(err("FORGE_E_ORG_INVALID", "org.rework", "pattern=phased 必须声明 org.rework（回退上限）"));
+    if (org.pattern === "phased" || org.pattern === "editor-review" || org.pattern === "council") {
+      if (!phases || phases.length === 0) errors.push(err("FORGE_E_ORG_INVALID", "org.phases", `pattern=${org.pattern} 必须声明非空的 phases（阶段流转）`));
+      if (org.rework === undefined) errors.push(err("FORGE_E_ORG_INVALID", "org.rework", `pattern=${org.pattern} 必须声明 org.rework（回退上限）`));
     }
   }
 
