@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "id": "claude",
+  "label": "Claude",
+  "targetModelFamily": "claude",
+  "description": "Claude 系列：XML 标签分区、清晰的角色与任务边界、先说明再动手；不使用任何供应商专属技巧。",
+  "style": {
+    "tone": "清楚、审慎，说明关键取舍",
+    "languagePolicy": "与输入语言一致；中文输入时中文输出",
+    "reasoningPolicy": "只给出结论的必要依据与取舍，不展开内部思维草稿",
+    "outputFormat": "最终结果用 Markdown；关键约束前用短段落说明",
+    "roles": ["system", "user"]
+  },
+  "blocks": {
+    "contractOpen": ["<contract>"],
+    "contractClose": ["</contract>"],
+    "nodeOpen": ["<node id=\"{{id}}\">", "<title>{{title}}</title>"],
+    "nodeClose": ["</node>"],
+    "promptOpen": ["<instructions>"],
+    "promptClose": ["</instructions>"]
+  },
+  "contractTitle": "# 契约（唯一事实来源，逐字节保留）",
+  "taskTitle": "# 编排任务",
+  "outputContractTitle": "<output_contract>",
+  "intentTitles": {
+    "goal": "goal",
+    "context": "context",
+    "constraints": "constraints",
+    "acceptance": "acceptance",
+    "prohibitions": "prohibitions"
+  },
+  "rules": [
+    "把 <contract> 内的内容当作本次工作的边界，不要自行放宽。",
+    "信息不足时请明确写出缺口，不要猜测。",
+    "动手前先核对当前节点的验收标准。"
+  ],
+  "outputContract": [
+    "完成后按当前节点的验收标准逐条核对，再给出最终结果。",
+    "输出语言与输入一致。"
+  ]
+}

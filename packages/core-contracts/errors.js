@@ -29,7 +29,21 @@ export const ERROR_CODES = Object.freeze({
   FORGE_W_LABEL_DEFAULTED: { level: "warning", summary: "节点缺少 label，编译期将默认生成" },
   FORGE_W_TEMPLATE_WEAKNESSES_MISSING: { level: "warning", summary: "--strict：模板契约没有声明 weaknesses" },
   FORGE_W_TEMPLATE_CONTRACT_TESTS_MISSING: { level: "warning", summary: "--strict：模板契约的 contractTests 少于 3 条" },
-  FORGE_W_TEMPLATE_FORBID_MISSING: { level: "warning", summary: "--strict：模板契约没有声明 forbid" }
+  FORGE_W_TEMPLATE_FORBID_MISSING: { level: "warning", summary: "--strict：模板契约没有声明 forbid" },
+
+  // ---- [P1] 契约哈希 / 方言 / 编译器 / 模板门禁 ----
+  // producedBy 标明哪个入口会产出该码：validateIR（默认，P0）/ validateTemplate / compile / verifyContractHash。
+  FORGE_E_CONTRACT_HASH_MISMATCH: { level: "error", summary: "产物携带的契约哈希与按自身契约核心重算的哈希不一致", producedBy: "verifyContractHash" },
+  FORGE_E_DIALECT_INVALID: { level: "error", summary: "方言描述文件不合法（字段缺失、值非法）", producedBy: "validateDialectDescriptor" },
+  FORGE_E_TEMPLATE_GATE: { level: "error", summary: "模板契约门禁未通过（contractTests / weaknesses / forbid / failure / 污染扫描 / 模板形态）", producedBy: "validateTemplate" },
+  FORGE_E_COMPILE_DIALECT_UNKNOWN: { level: "error", summary: "请求编译的方言不在已注册的方言表中", producedBy: "compile" },
+  FORGE_E_COMPILE_UNRESOLVED_PLACEHOLDER: { level: "error", summary: "渲染结果中残留未解析的占位符（如 {{...}}）", producedBy: "compile" },
+  FORGE_E_COMPILE_BUDGET_EXCEEDED: { level: "error", summary: "编译产物的 token 估算超过契约预算", producedBy: "compile" },
+  FORGE_E_COMPILE_CONTRACT_MISMATCH: { level: "error", summary: "从编译产物抽出的契约块与 contractCore 的 canonical JSON 或哈希不一致", producedBy: "compile" },
+  FORGE_E_COMPILE_NEGATIVE_LIMIT: { level: "error", summary: "否定式指令数量超过上限（仅 strict 模式升级为错误）", producedBy: "compile" },
+  FORGE_E_COMPILE_EMPTY_INTENT: { level: "error", summary: "净化后节点 intent 的 goal 为空，无法渲染", producedBy: "compile" },
+  FORGE_W_COMPILE_NEGATIVE_LIMIT: { level: "warning", summary: "否定式指令数量超过上限（默认仅警告，strict 升级为 FORGE_E_COMPILE_NEGATIVE_LIMIT）", producedBy: "compile" },
+  FORGE_W_COMPILE_SANITIZED: { level: "warning", summary: "净化器从 intent 文本中移除了角色扮演 / 模型名 / 方言标记 / 格式指令", producedBy: "compile" }
 });
 
 export const ERROR_CODE_LIST = Object.freeze(Object.keys(ERROR_CODES));

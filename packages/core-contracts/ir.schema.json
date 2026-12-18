@@ -53,6 +53,18 @@
         "description": { "type": "string" }
       }
     },
+    "intent": {
+      "type": "object",
+      "required": ["goal"],
+      "properties": {
+        "goal": { "type": "string", "minLength": 1 },
+        "context": { "type": "string" },
+        "constraints": { "type": "array", "items": { "type": "string" } },
+        "acceptance": { "type": "array", "items": { "type": "string" } },
+        "prohibitions": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
     "budget": {
       "type": "object",
       "required": ["tokens", "wallMs", "cost"],
@@ -81,7 +93,16 @@
         "weaknesses": { "type": "array", "items": { "type": "string" } },
         "forbid": { "type": "array", "items": { "type": "string" } },
         "budget": { "$ref": "#/$defs/budget" },
-        "contractTests": { "type": "array" }
+        "failure": {
+          "type": "object",
+          "required": ["on", "fallback"],
+          "properties": {
+            "on": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+            "fallback": { "type": "string", "minLength": 1 }
+          }
+        },
+        "contractTests": { "type": "array" },
+        "minTests": { "type": "integer", "minimum": 1 }
       }
     },
     "graph": {
@@ -129,6 +150,7 @@
         "outputMapping": { "type": "object" },
         "bounds": { "type": "object" },
         "isolation": { "enum": ["none", "worktree"] },
+        "intent": { "$ref": "#/$defs/intent" },
         "contextScope": { "type": "object" },
         "memoryScope": { "type": ["string", "object"] },
         "onError": { "enum": ["fail", "default", "branch"] },

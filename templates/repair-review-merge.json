@@ -1,0 +1,333 @@
+{
+  "formatVersion": 1,
+  "manifest": {
+    "id": "tpl.repair-review-merge",
+    "name": "故障修复·评审后合并",
+    "version": "0.1.0",
+    "layer": "coarse",
+    "description": "从故障报告出发：分诊、复现、修复、补测试、验证、人工确认、合并或转人工裁决。",
+    "tags": ["starter", "repair", "worktree"]
+  },
+  "contract": {
+    "inputs": [
+      { "name": "report", "label": "故障报告", "type": "string", "required": true, "schema": { "type": "string", "minLength": 1 } }
+    ],
+    "outputs": [
+      { "name": "final_report", "label": "最终结果", "type": "string", "required": true, "schema": { "type": "string", "minLength": 1 } }
+    ],
+    "acceptance": [
+      "复现失败的不明故障在补齐信息后重试，或转人工裁决，不进入修复",
+      "验证未通过的修复不得自动合并",
+      "合并前必须有一次显式的人工确认",
+      "补测试与验证都发生在 worktree 隔离内"
+    ],
+    "weaknesses": [
+      "P1 不运行真实子代理与工作树操作，隔离字段只是编译给运行时的契约",
+      "人工确认的等待时长与重试上限依赖宿主实现"
+    ],
+    "forbid": [
+      "验证未通过时不得执行合并",
+      "未经人工确认不得合并",
+      "不得跳过补测试直接宣布修复完成"
+    ],
+    "budget": { "tokens": 80000, "wallMs": 1800000, "cost": 0 },
+    "failure": {
+      "on": ["复现结果不明确且补充信息后仍不明确", "验证未通过", "人工拒绝合并"],
+      "fallback": "不执行合并，输出人工确认结果或验证报告作为最终结果，并标注需要人工接手的环节"
+    },
+    "contractTests": [
+      {
+        "id": "rrm-unverified-port-no-merge",
+        "description": "验证未通过端口不通向合并节点",
+        "assert": { "type": "port-no-path", "from": { "node": "route_verified", "port": "unverified" }, "to": "merge" }
+      },
+      {
+        "id": "rrm-verified-path-reaches-merge",
+        "description": "验证通过后可经人工确认到达合并",
+        "assert": { "type": "path-exists", "from": "route_verified", "to": "merge" }
+      },
+      {
+        "id": "rrm-merge-requires-human-approval",
+        "description": "合并节点必须有来自 human_confirm 的人工批准输入",
+        "assert": { "type": "edge-exists", "from": { "node": "human_confirm", "port": "merge_approved" }, "to": { "node": "merge", "port": "merge_approved" } }
+      },
+      {
+        "id": "rrm-fix-isolated-worktree",
+        "description": "修复节点默认 worktree 隔离",
+        "assert": { "type": "node-field", "node": "fix", "path": "isolation", "equals": "worktree" }
+      },
+      {
+        "id": "rrm-human-gate-limited",
+        "description": "人工确认最多询问 2 次",
+        "assert": { "type": "node-field", "node": "human_confirm", "path": "maxAsks", "equals": 2 }
+      },
+      {
+        "id": "rrm-unverified-reaches-report",
+        "description": "验证未通过仍能到达最终输出",
+        "assert": { "type": "path-exists", "from": "route_verified", "to": "report" }
+      }
+    ]
+  },
+  "graph": { "mode": "dataflow", "loopControllers": [], "joins": [], "state": [] },
+  "nodes": [
+    {
+      "id": "start",
+      "label": "接收故障报告",
+      "kind": "atom",
+      "impl": "user_input",
+      "schema": {
+        "input": { "type": "object", "properties": {}, "required": [] },
+        "output": { "type": "object", "properties": { "report": { "type": "string" } }, "required": ["report"] }
+      }
+    },
+    {
+      "id": "triage",
+      "label": "故障分诊",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "阅读故障报告，判断它属于哪类问题、能否复现、是否缺少关键信息。",
+        "context": "输入是一份面向开发者的故障报告；结论会决定后续是复现还是先向报告人补充信息。",
+        "constraints": ["把 category 归为 build、runtime、test、docs 或 unknown 之一", "缺少复现步骤或环境信息时把 need_info 置为 true"],
+        "acceptance": ["给出分类 category、可复现判断 reproducible、缺信息判断 need_info", "每条判断都能在报告里找到依据"],
+        "prohibitions": ["不要臆测报告里未提供的日志内容"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "report": { "type": "string" } }, "required": ["report"] },
+        "output": { "type": "object", "properties": { "category": { "type": "string" }, "reproducible": { "type": "boolean" }, "need_info": { "type": "boolean" } }, "required": ["category", "reproducible", "need_info"] }
+      }
+    },
+    {
+      "id": "route_need_info",
+      "label": "是否缺少关键信息",
+      "kind": "branch",
+      "schema": {
+        "input": { "type": "object", "properties": { "need_info": { "type": "boolean" } }, "required": ["need_info"] },
+        "output": { "type": "object", "properties": { "need_info": { "type": "string" }, "enough": { "type": "string" } }, "required": ["need_info", "enough"] }
+      },
+      "cases": [
+        { "condition": "need_info === true", "port": "need_info", "priority": 1 },
+        { "condition": "need_info === false", "port": "enough", "priority": 2 }
+      ],
+      "elsePort": "enough"
+    },
+    {
+      "id": "ask_user",
+      "label": "向报告人补充信息",
+      "kind": "human_gate",
+      "question": "为了复现该故障，请补充缺失的复现步骤、环境版本或日志片段。",
+      "requiredParams": [
+        { "name": "clarification", "label": "补充信息", "type": "string", "required": true }
+      ],
+      "maxAsks": 2,
+      "schema": {
+        "input": { "type": "object", "properties": { "report": { "type": "string" }, "category": { "type": "string" }, "need_info": { "type": "string" } }, "required": ["report", "category", "need_info"] },
+        "output": { "type": "object", "properties": { "clarification": { "type": "string" } }, "required": ["clarification"] }
+      }
+    },
+    {
+      "id": "info_join",
+      "label": "汇合补充信息",
+      "kind": "join",
+      "join": { "strategy": "any" },
+      "schema": {
+        "input": { "type": "object", "properties": { "clarification": { "type": "string" }, "ticket": { "type": "string" } }, "required": ["clarification", "ticket"] },
+        "output": { "type": "object", "properties": { "report_ready": { "type": "string" } }, "required": ["report_ready"] }
+      }
+    },
+    {
+      "id": "reproduce",
+      "label": "复现故障",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "按故障报告与补充信息执行一次可复核的复现，记录步骤与观察到的结果。",
+        "context": "复现结论决定是否进入修复；复现步骤会在验证阶段再次使用。",
+        "constraints": ["按最小必要操作给出 repro_step 编号步骤", "observed 只写实际观察到的现象或明确写未能复现"],
+        "acceptance": ["repro_step 足以让他人重走一遍", "observed 与 repro_step 一一对应"],
+        "prohibitions": ["不要修改被测系统的源码"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "report": { "type": "string" }, "clarification": { "type": "string" } }, "required": ["report", "clarification"] },
+        "output": { "type": "object", "properties": { "repro_step": { "type": "string" }, "observed": { "type": "string" } }, "required": ["repro_step", "observed"] }
+      }
+    },
+    {
+      "id": "route_reproducible",
+      "label": "是否已复现",
+      "kind": "branch",
+      "schema": {
+        "input": { "type": "object", "properties": { "reproducible": { "type": "boolean" } }, "required": ["reproducible"] },
+        "output": { "type": "object", "properties": { "reproduced": { "type": "string" }, "unclear": { "type": "string" } }, "required": ["reproduced", "unclear"] }
+      },
+      "cases": [
+        { "condition": "reproducible === true", "port": "reproduced", "priority": 1 },
+        { "condition": "reproducible === false", "port": "unclear", "priority": 2 }
+      ],
+      "elsePort": "unclear"
+    },
+    {
+      "id": "fix",
+      "label": "隔离修复故障",
+      "kind": "atom",
+      "impl": "subagent",
+      "isolation": "worktree",
+      "intent": {
+        "goal": "在隔离工作树内做最小修复，使故障不再出现。",
+        "context": "修复对象是已复现的故障；变更必须在 worktree 内完成并留下可引用的记录。",
+        "constraints": ["只修改与故障根因直接相关的文件", "给出 change_summary 说明根因、改动与影响范围", "生成可引用的 change_ref 指向本次工作树变更"],
+        "acceptance": ["change_summary 能让评审者复核根因与改动", "change_ref 非空且指向本次修复"],
+        "prohibitions": ["不要在默认工作区直接改动"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "report": { "type": "string" }, "category": { "type": "string" }, "repro_step": { "type": "string" }, "observed": { "type": "string" }, "gate": { "type": "string" } }, "required": ["report", "category", "repro_step", "observed", "gate"] },
+        "output": { "type": "object", "properties": { "change_summary": { "type": "string" }, "change_ref": { "type": "string" } }, "required": ["change_summary", "change_ref"] }
+      }
+    },
+    {
+      "id": "write_test",
+      "label": "编写回归测试",
+      "kind": "atom",
+      "impl": "subagent",
+      "isolation": "worktree",
+      "intent": {
+        "goal": "为已复现的故障补充能稳定失败的回归测试，并在修复后的工作树里确认测试通过。",
+        "context": "测试要直接覆盖复现步骤；修复变更可参考 change_ref。",
+        "constraints": ["测试在修复前应当失败、修复后应当通过", "输出新增或修改的测试条数 added_tests 与 test_report"],
+        "acceptance": ["added_tests 为非负整数且至少为 1", "test_report 写明测试名称、断言的行为与结果"],
+        "prohibitions": ["不要删除或跳过既有测试"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "report": { "type": "string" }, "category": { "type": "string" }, "repro_step": { "type": "string" }, "change_ref": { "type": "string" } }, "required": ["report", "category", "repro_step", "change_ref"] },
+        "output": { "type": "object", "properties": { "test_report": { "type": "string" }, "added_tests": { "type": "number" } }, "required": ["test_report", "added_tests"] }
+      }
+    },
+    {
+      "id": "verify",
+      "label": "验证修复",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "依据复现步骤、修复变更与测试报告做独立验证，给出明确的通过与不通过结论。",
+        "context": "验证是合并前最后一道自动检查；它的结果决定走向人工确认还是转人工裁决。",
+        "constraints": ["逐条核对测试是否覆盖原故障", "verification_report 写明执行了哪些检查以及各自的依据", "verified 仅在全部检查通过时为 true"],
+        "acceptance": ["verification_report 可支撑 verified 的结论", "测试失败或复现仍存在时 verified 为 false"],
+        "prohibitions": ["不要在测试缺失时给出 verified 为 true"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "change_summary": { "type": "string" }, "change_ref": { "type": "string" }, "test_report": { "type": "string" }, "added_tests": { "type": "number" }, "observed": { "type": "string" }, "repro_step": { "type": "string" } }, "required": ["change_summary", "change_ref", "test_report", "added_tests", "observed", "repro_step"] },
+        "output": { "type": "object", "properties": { "verification_report": { "type": "string" }, "verified": { "type": "boolean" } }, "required": ["verification_report", "verified"] }
+      }
+    },
+    {
+      "id": "route_verified",
+      "label": "验证是否通过",
+      "kind": "branch",
+      "schema": {
+        "input": { "type": "object", "properties": { "verified": { "type": "boolean" } }, "required": ["verified"] },
+        "output": { "type": "object", "properties": { "verified": { "type": "string" }, "unverified": { "type": "string" } }, "required": ["verified", "unverified"] }
+      },
+      "cases": [
+        { "condition": "verified === true", "port": "verified", "priority": 1 },
+        { "condition": "verified === false", "port": "unverified", "priority": 2 }
+      ],
+      "elsePort": "unverified"
+    },
+    {
+      "id": "human_confirm",
+      "label": "合并前人工确认",
+      "kind": "human_gate",
+      "question": "验证已通过。请查看验证报告与变更摘要，决定是否批准合并。",
+      "requiredParams": [
+        { "name": "merge_approved", "label": "是否批准合并", "type": "boolean", "required": true },
+        { "name": "note", "label": "确认备注", "type": "string", "required": false }
+      ],
+      "maxAsks": 2,
+      "schema": {
+        "input": { "type": "object", "properties": { "verification_report": { "type": "string" }, "change_summary": { "type": "string" }, "go": { "type": "string" } }, "required": ["verification_report", "change_summary", "go"] },
+        "output": { "type": "object", "properties": { "merge_approved": { "type": "boolean" } }, "required": ["merge_approved"] }
+      }
+    },
+    {
+      "id": "merge",
+      "label": "合并变更",
+      "kind": "atom",
+      "impl": "subagent",
+      "isolation": "worktree",
+      "intent": {
+        "goal": "在收到人工批准、修复变更与测试报告后，把已验证的修复合并并给出结论。",
+        "context": "只有在验证通过且人工批准后才会到达本节点；任何一路缺失都意味着流程走的是裁决分支。",
+        "constraints": ["合并前再次确认 merge_approved 为 true", "在 merged 中写明合并了哪个 change_ref、依据哪份测试报告与哪次人工批准"],
+        "acceptance": ["merge_approved 为 true 时才产生合并结果", "merged 包含可复核的合并依据"],
+        "prohibitions": ["不要在未获人工批准时合并"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "merge_approved": { "type": "boolean" }, "change_summary": { "type": "string" }, "test_report": { "type": "string" } }, "required": ["merge_approved", "change_summary", "test_report"] },
+        "output": { "type": "object", "properties": { "merged": { "type": "string" } }, "required": ["merged"] }
+      }
+    },
+    {
+      "id": "merge_join",
+      "label": "汇合最终结果",
+      "kind": "join",
+      "join": { "strategy": "quorum(1)" },
+      "schema": {
+        "input": { "type": "object", "properties": { "merged": { "type": "string" }, "rejected_repro": { "type": "string" }, "rejected_verify": { "type": "string" } }, "required": ["merged", "rejected_repro", "rejected_verify"] },
+        "output": { "type": "object", "properties": { "final_report": { "type": "string" } }, "required": ["final_report"] }
+      }
+    },
+    {
+      "id": "report",
+      "label": "输出最终结果",
+      "kind": "atom",
+      "impl": "output",
+      "isOutput": true,
+      "schema": {
+        "input": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] },
+        "output": { "type": "object", "properties": {}, "required": [] }
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e-start-triage", "from": { "node": "start", "port": "report" }, "to": { "node": "triage", "port": "report" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-triage-route-need", "from": { "node": "triage", "port": "need_info" }, "to": { "node": "route_need_info", "port": "need_info" }, "kind": "data", "data": { "type": "boolean" } },
+    { "id": "e-start-ask-report", "from": { "node": "start", "port": "report" }, "to": { "node": "ask_user", "port": "report" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-triage-ask-category", "from": { "node": "triage", "port": "category" }, "to": { "node": "ask_user", "port": "category" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-route-need-ask", "from": { "node": "route_need_info", "port": "need_info" }, "to": { "node": "ask_user", "port": "need_info" }, "kind": "control", "data": { "type": "control" } },
+    { "id": "e-route-need-join", "from": { "node": "route_need_info", "port": "enough" }, "to": { "node": "info_join", "port": "ticket" }, "kind": "control", "data": { "type": "control" } },
+    { "id": "e-ask-join", "from": { "node": "ask_user", "port": "clarification" }, "to": { "node": "info_join", "port": "clarification" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-join-reproduce", "from": { "node": "info_join", "port": "report_ready" }, "to": { "node": "reproduce", "port": "clarification" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-start-reproduce", "from": { "node": "start", "port": "report" }, "to": { "node": "reproduce", "port": "report" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-triage-repro-route", "from": { "node": "triage", "port": "reproducible" }, "to": { "node": "route_reproducible", "port": "reproducible" }, "kind": "data", "data": { "type": "boolean" } },
+    { "id": "e-reproduce-fix-step", "from": { "node": "reproduce", "port": "repro_step" }, "to": { "node": "fix", "port": "repro_step" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-reproduce-fix-observed", "from": { "node": "reproduce", "port": "observed" }, "to": { "node": "fix", "port": "observed" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-start-fix", "from": { "node": "start", "port": "report" }, "to": { "node": "fix", "port": "report" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-triage-fix-category", "from": { "node": "triage", "port": "category" }, "to": { "node": "fix", "port": "category" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-route-repro-fix", "from": { "node": "route_reproducible", "port": "reproduced" }, "to": { "node": "fix", "port": "gate" }, "kind": "control", "data": { "type": "control" } },
+    { "id": "e-reproduce-write-step", "from": { "node": "reproduce", "port": "repro_step" }, "to": { "node": "write_test", "port": "repro_step" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-start-write-report", "from": { "node": "start", "port": "report" }, "to": { "node": "write_test", "port": "report" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-triage-write-category", "from": { "node": "triage", "port": "category" }, "to": { "node": "write_test", "port": "category" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-fix-write-ref", "from": { "node": "fix", "port": "change_ref" }, "to": { "node": "write_test", "port": "change_ref" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-fix-verify-summary", "from": { "node": "fix", "port": "change_summary" }, "to": { "node": "verify", "port": "change_summary" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-fix-verify-ref", "from": { "node": "fix", "port": "change_ref" }, "to": { "node": "verify", "port": "change_ref" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-write-verify-report", "from": { "node": "write_test", "port": "test_report" }, "to": { "node": "verify", "port": "test_report" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-write-verify-added", "from": { "node": "write_test", "port": "added_tests" }, "to": { "node": "verify", "port": "added_tests" }, "kind": "data", "data": { "type": "number" } },
+    { "id": "e-reproduce-verify-observed", "from": { "node": "reproduce", "port": "observed" }, "to": { "node": "verify", "port": "observed" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-reproduce-verify-step", "from": { "node": "reproduce", "port": "repro_step" }, "to": { "node": "verify", "port": "repro_step" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-verify-route", "from": { "node": "verify", "port": "verified" }, "to": { "node": "route_verified", "port": "verified" }, "kind": "data", "data": { "type": "boolean" } },
+    { "id": "e-verify-human-report", "from": { "node": "verify", "port": "verification_report" }, "to": { "node": "human_confirm", "port": "verification_report" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-fix-human-summary", "from": { "node": "fix", "port": "change_summary" }, "to": { "node": "human_confirm", "port": "change_summary" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-route-verified-human", "from": { "node": "route_verified", "port": "verified" }, "to": { "node": "human_confirm", "port": "go" }, "kind": "control", "data": { "type": "control" } },
+    { "id": "e-human-merge-approval", "from": { "node": "human_confirm", "port": "merge_approved" }, "to": { "node": "merge", "port": "merge_approved" }, "kind": "data", "data": { "type": "boolean" } },
+    { "id": "e-fix-merge-summary", "from": { "node": "fix", "port": "change_summary" }, "to": { "node": "merge", "port": "change_summary" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-write-merge-report", "from": { "node": "write_test", "port": "test_report" }, "to": { "node": "merge", "port": "test_report" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-merge-join", "from": { "node": "merge", "port": "merged" }, "to": { "node": "merge_join", "port": "merged" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-route-repro-join", "from": { "node": "route_reproducible", "port": "unclear" }, "to": { "node": "merge_join", "port": "rejected_repro" }, "kind": "control", "data": { "type": "control" } },
+    { "id": "e-route-verified-join", "from": { "node": "route_verified", "port": "unverified" }, "to": { "node": "merge_join", "port": "rejected_verify" }, "kind": "control", "data": { "type": "control" } },
+    { "id": "e-join-report", "from": { "node": "merge_join", "port": "final_report" }, "to": { "node": "report", "port": "text" }, "kind": "data", "data": { "type": "string" } }
+  ],
+  "loops": [],
+  "joins": [],
+  "bindings": [],
+  "meta": { "author": "dsh-spinner", "source": "human", "contractTests": [], "changelog": [] }
+}

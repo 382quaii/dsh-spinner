@@ -1,6 +1,6 @@
-# dsh-spinner · P0（core-contracts + forge-governor 单规则版 + validate CLI）
+# dsh-spinner · P0 + P1（契约层 / 单规则治理器 / 编译器 / 投影 / 启动模板）
 
-> 编排编译器与能力治理平面的第一阶段：**IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**。
+> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**。
 > 纯 JavaScript（Node ≥ 20，ESM），**零运行时依赖**；不联网、不调用模型、不执行子进程、不执行 IR。
 > 单源规范：`../dsh-forge-architecture.md`（主规范）；入口清单：`../dsh-forge-P0-handoff.md`。二者冲突时以主规范为准。
 > **名称**：项目与 npm 包名是 `dsh-spinner`（2026-12-17 由 `dsh-forge` 改名；GitHub 仓库 `382quaii/dsh-spinner`）。主规范的文件名、架构层固有的 `forge-*` 包目录、`FORGE_E_*` 错误码与 CLI 命令 `forge-validate` 沿用原名，不在改名范围。
@@ -16,19 +16,38 @@ dsh-spinner/
 │  │  ├─ errors.js          # 错误码 / 警告码表 + 中文说明
 │  │  ├─ schema-lite.js     # 零依赖的 JSON Schema 子集校验器
 │  │  └─ validate.js        # validateIR(ir) -> { ok, errors[], warnings[] }
+│  ├─ forge-authoring/      # P1：作者层（编译 / 投影 / 模板门禁）
+│  │  ├─ contract.js        # canonicalJson / contractCore / contractHash / verifyContractHash
+│  │  ├─ compiler.js        # compile / compileAll → 三方言产物
+│  │  ├─ projection.js      # projectForm / projectTextDag / toMermaid
+│  │  ├─ validate-template.js # validateTemplate(ir) 模板门禁 + 确定性断言
+│  │  ├─ sanitize.js        # intent 净化器 + 污染扫描
+│  │  ├─ lint.js            # intent 污染扫描 / 结构校验
+│  │  ├─ index.js           # 包导出入口（"./authoring"）
+│  │  └─ dialects/          # 数据驱动的方言描述：deepseek.json / claude.json / gpt.json + index.js
 │  ├─ forge-governor/
 │  │  ├─ rules/danger.json  # 第一套真实规则：§3.5 危险动作规则库（数据驱动）
 │  │  ├─ arbitrate.js       # arbitrate(request, rules?) -> verdict
 │  │  └─ explain.js         # explain(verdict) -> string
 │  └─ forge-cli/
-│     └─ bin/forge-validate.js  # CLI 入口
+│     └─ bin/
+│        ├─ forge-validate.js   # P0：静态校验
+│        ├─ forge-compile.js    # P1：IR → 三方言 prompt 产物
+│        └─ forge-project.js    # P1：IR → 表单 JSON / 文本 DAG / Mermaid（只读）
 ├─ fixtures/                # 4 个合法样例 + 13 个非法样例（每个阻断级错误码至少一个）
-├─ test/                    # node:test 单元测试（validate / governor / cli）
+├─ templates/               # P1：三个启动模板 IR（coarse 层，含 intent / contractTests）
+│  ├─ feature-slice.json
+│  ├─ repair-review-merge.json
+│  └─ research-brief.json
+├─ docs/
+│  └─ P1-decisions.md       # P1 决策记录（Q1–Q7 按默认）+ 新增字段形状
+├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*）
 ├─ README.md
-└─ P0-completion-report.md
+├─ P0-completion-report.md
+└─ P1-completion-report.md
 ```
 
-**P0 不包含**（按 handoff 明确不做）：调度器 / runState / auto-wire（P2）、方言编译器、模板库、UI / 画布、评测 / 漂移 / 市场、DSH 宿主集成（P0 是纯库 + CLI，不是可加载的 DSH 插件包）。
+**P0 / P1 都不包含**：调度器 / runState / auto-wire（P2）、其余 5 种方言与 17 个模板（P2）、自定义方言加载器、UI / 画布、评测 / 漂移 / 市场、DSH 宿主集成（仍是纯库 + CLI，不是可加载的 DSH 插件包）。
 
 ---
 
@@ -47,7 +66,7 @@ node --test
 node --test --test-isolation=none
 ```
 
-> 说明：`node --test` 会为每个测试文件派生一个子进程并从它那里把测试结果通过管道读回来，而受限沙箱禁止这种管道。正常终端里直接 `node --test` 或 `npm test` 即可。CLI 的真实子进程冒烟用例在受限沙箱里会自动 skip（其余 144 个用例全部执行）。
+> 说明：`node --test` 会为每个测试文件派生一个子进程并从它那里把测试结果通过管道读回来，而受限沙箱禁止这种管道。正常终端里直接 `node --test` 或 `npm test` 即可。CLI 的真实子进程冒烟用例在受限沙箱里会自动 skip（其余 201 个用例全部执行）。
 
 ---
 
@@ -280,7 +299,7 @@ console.log(explain(verdict));
 
 ---
 
-## 7. P0 实现约定（规范未逐字规定之处，待架构确认）
+## 7. P0 实现约定（随 P1 的 Q2 原样冻结）
 
 主规范只给出字段名与语义，没有给出完整 JSON 形状；以下约定是 P0 为了让 `validateIR` 可判定而选定的，**没有改动任何一条已定决策的语义**，如果主规范另有形状请以主规范为准并告知：
 
@@ -298,7 +317,7 @@ console.log(explain(verdict));
 12. **预留未做的事**：
     - `FORGE_E_SELF_CERT_FAILED`、三个模板门禁在 P0 仅为表项 / `--strict` 警告，未做模板契约测试执行器与自证（P1）。
     - §3.2 裁决顺序中的"允许带条件的放行"（例如 `rm -rf` 经 human_gate 审批 + 备份后放行）属于审批/租约流程，不在 `arbitrate` 单规则版内；`arbitrate` 只给出裁决与 `unlockBy` 文案。
-    - `definitions` 内部只检查结构、节点 schema 声明、裸边、引用与深度；不递归做根图级别的端口/环/孤儿/绑定检查（定义在 P1 编译期实例化展开后再校验）。
+    - `definitions` 内部只检查结构、节点 schema 声明、裸边、引用与深度；不递归做根图级别的端口/环/孤儿/绑定检查（定义实例化展开仍未实现，留待后续阶段）。
     - `data` 形状只要求 `type` 非空字符串，不做端口类型兼容性推导。
     - 危险动作规则是正则可判定的子集：§3.5 中"覆盖无备份文件""清空 dataDir""上传本地文件"等依赖上下文/白名单的条目未单独成规则（由 `rm -rf`、发布类、凭据类、内网类规则与人类审批兜底）。
 
@@ -312,6 +331,120 @@ console.log(explain(verdict));
 
 ## 9. 当前状态
 
-- 版本 `0.1.0`（P0）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
-- 测试：145 个用例（validate 65 / governor 50 / cli 30）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例。
-- 完成情况与规范问题清单见 `P0-completion-report.md`。
+- 版本 `0.2.0`（P0 + P1）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
+- 测试：202 个用例（P0 145 + P1 57）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（201 通过）。
+- P0 完成情况与规范问题清单见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`。
+
+---
+
+## 10. P1：编译器、投影与启动模板
+
+P1 的决策、字段形状与约定以 `docs/P1-decisions.md` 为准；新增字段：`node.intent`、`contract.failure`、`contract.contractTests`、`contract.minTests`（均为可选，P0 的 IR 不受影响、通用 `validateIR` 行为不变）。
+
+### 10.1 两个新 CLI
+
+```powershell
+# 编译：IR → 三方言 prompt 产物（zero-install：node 直接跑）
+node packages/forge-cli/bin/forge-compile.js --ir templates/feature-slice.json
+node packages/forge-cli/bin/forge-compile.js --ir templates/feature-slice.json --template --json
+node packages/forge-cli/bin/forge-compile.js --ir templates/research-brief.json --out .\out
+node packages/forge-cli/bin/forge-compile.js --ir templates/repair-review-merge.json --dialect deepseek --json
+
+# 投影（只读）：form（纯 JSON）/ dag（文本）/ mermaid
+node packages/forge-cli/bin/forge-project.js templates/research-brief.json --format form
+node packages/forge-cli/bin/forge-project.js templates/research-brief.json --format dag
+node packages/forge-cli/bin/forge-project.js templates/research-brief.json --format mermaid --json
+```
+
+- **`forge-compile`**：`--ir <file>`（或位置参数）、`--dialect <id[,id]>`（缺省全部内置方言）、`--out <dir>`、`--template`（先过模板门禁）、`--strict`（否定式指令超限升级为错误）、`--json`、`--help`。退出码：0 成功 / 1 校验·门禁·编译失败 / 2 用法或环境错误。
+  - `--json`：编译全部方言（或无 `--out` 的多方言）→ `{ ok:true, contractHash, warnings, artifacts }`；单个 `--dialect` 且不带 `--out` → 直接输出该方言的 artifact；`--out` 时附 `files`。
+  - `--out`：写出 `<manifest.id>.<dialect>.prompt.md`（3 个）与 `manifest.json`（`contractHash`、每个产物的 `file/promptDigest/tokenEstimate/nodeCount`）。
+- **`forge-project`**：`<file> --format form|dag|mermaid [--json]`（缺省 `form`）。退出码同前（1 = IR 校验未通过；2 = 用法或读文件错误）。`form` 输出纯 JSON；`dag`/`mermaid` 输出文本，`--json` 时包为 `{ format, text }`。**只读**：绝不改写 IR 文件；用户可见文本只用 `label`，机器名只作 `internalName` 附带。
+
+### 10.2 库调用
+
+```js
+import { compile, compileAll, validateTemplate, projectForm, projectTextDag, toMermaid,
+         contractHash, canonicalJson, verifyContractHash, scanDialectPollution } from "./packages/forge-authoring/index.js";
+// 或深导入（package.json exports）：
+//   "dsh-spinner/authoring"                 → index.js
+//   "dsh-spinner/authoring/compiler"        → compile / compileAll / estimateTokens / countNegativeInstructions / …
+//   "dsh-spinner/authoring/contract"        → canonicalJson / contractCore / contractHash / verifyContractHash
+//   "dsh-spinner/authoring/template"        → validateTemplate / evaluateAssertion
+//   "dsh-spinner/authoring/projection"      → projectForm / projectTextDag / toMermaid / irDigest
+//   "dsh-spinner/authoring/dialects"        → loadDialects / loadDialect / validateDialectDescriptor / BUILTIN_DIALECT_IDS
+//   "dsh-spinner/authoring/sanitize"        → sanitizeIntentText / scanText
+//   "dsh-spinner/authoring/lint"            → scanDialectPollution / collectIntentTexts / validateIntentShape
+
+const artifacts = compileAll(ir, { strict: true, now: "2026-12-18T00:00:00.000Z" }); // { ok, errors, warnings, contractHash, artifacts }
+const one = compile(ir, "claude", { strict: false });                                 // { ok, errors, warnings, artifact? }
+const gate = validateTemplate(ir);                                                    // { ok, errors, warnings }
+const form = projectForm(ir);                                                         // 纯 JSON
+const text = projectTextDag(ir);                                                      // 只读文本 DAG
+```
+
+**编译管线**：`validateIR` → 净化 intent（`sanitizeIntent`）→ 注入契约核心 → 方言渲染（`dialects/<id>.json` 数据驱动）→ 校验（占位符 / 契约块 / 预算）→ seal（`promptDigest`、`generatedAt`）。全部纯函数；可传 `options.now` 得到字节级可复现的产物；不联网、不调模型、不执行子进程。
+
+**artifact 形状**：`{ schemaVersion: 1, kind: "dsh-spinner-compiled-prompt", generator, dialect: {id,label,targetModelFamily}, targetModel, manifest, contractHash, contractSnapshot, canonicalContract, prompt, promptDigest, tokenEstimate, tokenEstimator, nodes: [{id,kind,label,promptDigest,tokenEstimate,prompt}], generatedAt }`。
+
+### 10.3 契约核心与契约哈希（Q3）
+
+- `contractCore(ir) = { contract: ir.contract 去掉 contractTests（其余全量，含 failure / minTests 等）, boundaries: 节点按 id 升序，各取边界字段 }`。边界字段：`id kind impl schema bounds isolation onError errorPort defaultOutput isOutput question requiredParams resumeSchema maxAsks join strategy cases elsePort fanout over as concurrency maxItems contextScope memoryScope`。**不含** `label`、`node.intent`、方言相关键、`meta`、`contractTests`、`inputMapping/outputMapping`。
+- `canonicalJson`：对象键排序、无空白、字符串 NFC、`-0 → 0`、数组保序、`undefined` 字段省略；NaN/Infinity/BigInt/函数/非纯对象抛 `TypeError`。
+- `contractHash = "sha256:" + sha256(canonicalJson(contractCore))`。**五种**黄金哈希固定（在 `test/p1.contract.test.js` 与 `test/p1.templates.test.js` 断言）；三方言产物的 `contractHash` / `contractSnapshot` / `canonicalContract` 逐字节一致。
+- `verifyContractHash(artifact)` 用产物自身的 `contractSnapshot` 重算并比对 `contractHash`；篡改哈希、篡改快照、缺快照 → `FORGE_E_CONTRACT_HASH_MISMATCH`。
+
+### 10.4 三方言（数据驱动）
+
+`packages/forge-authoring/dialects/{deepseek,claude,gpt}.json`：每个文件声明 `id / label / targetModelFamily / description / style{tone,languagePolicy,reasoningPolicy,outputFormat,roles} / blocks{contractOpen,contractClose,nodeOpen,nodeClose,promptOpen,promptClose} / contractTitle / taskTitle / outputContractTitle / intentTitles{goal,context,constraints,acceptance,prohibitions} / rules[] / outputContract[]`。渲染器只按这些数据拼装，没有 `if dialect === …` 分支：
+
+- **deepseek**：Markdown 分区 + `<!-- dsh-spinner:contract:begin/end -->` 契约块 + `### 节点 {{title}}`。
+- **claude**：XML 风格 `<contract>…</contract>`、`<node id="{{id}}"><title>{{title}}</title>`、`<instructions>`。
+- **gpt**：分层 Markdown + `<!-- CONTRACT:BEGIN/END -->` + `## Node: {{title}} ({{id}})` + 输出自检清单。
+
+三种方言的契约块内都是 `canonicalContract` 原文；编译器从渲染结果中重新抽取契约块并核对 `contractHash`，不一致 → `FORGE_E_COMPILE_CONTRACT_MISMATCH`。默认只加载这 3 个内置方言；未知方言 → `FORGE_E_COMPILE_DIALECT_UNKNOWN`；描述不合法 → `FORGE_E_DIALECT_INVALID`（`validateDialectDescriptor`）。`compile(ir, id, { dialects })` 可注入方言表（测试与未来扩展用），P1 不提供自定义方言目录加载。
+
+### 10.5 净化 / 污染扫描 / 否定式指令上限
+
+- **`node.intent`**：`{ goal(必填), context?, constraints?[], acceptance?[], prohibitions?[] }`，只写纯意图。
+- **净化器** `sanitizeIntentText`：移除角色扮演（你现在是… / 扮演 / Act as…）、模型名（DeepSeek/Claude/GPT/…）、供应商技巧（深度思考模式、输出推理过程 / 思维链、`<think>`、JSON/XML/Markdown 模式…）与方言标记（任何方言的 shell 标记）；记录 `removed[{kind,matched}]`。发生移除的节点编译产出 `FORGE_W_COMPILE_SANITIZED`；净化后 `goal` 为空 → `FORGE_E_COMPILE_EMPTY_INTENT`。
+- **污染扫描** `scanDialectPollution(ir)`：对全部 intent 文本只读扫描，命中 `{nodeId,field,index?,kind,matched}`；`validateTemplate` 发现命中即 `FORGE_E_TEMPLATE_GATE`。通用 `validateIR` 不阻断污染（P0 行为不变）。
+- **否定式指令**：计数 = `intent.prohibitions` 每条 + `goal/context/constraints/acceptance` 中以否定词（不要/不得/禁止/严禁/不能/不可/避免/…/never/do not/avoid…）开头的句子；**上限 2**。默认 `FORGE_W_COMPILE_NEGATIVE_LIMIT` 警告；`--strict` / `compile(..., {strict:true})` 升级为 `FORGE_E_COMPILE_NEGATIVE_LIMIT` 错误。`contract.forbid` 是契约硬边界，不计入此上限。
+- **占位符**：`{{title}}` / `{{id}}` 是方言外壳令牌；渲染完成后残留任何 `{{…}}` → `FORGE_E_COMPILE_UNRESOLVED_PLACEHOLDER`。
+- **token 估算**：`ceil(cjkChars × 0.8 + otherChars ÷ 4)`（估算器 id `heuristic-cjk+ascii-v1`），确定性、离线；单节点 prompt 与整份产物都不得超过 `contract.budget.tokens`，`compileAll` 还要求同一 IR 的全部方言产物合计不超过预算 → 否则 `FORGE_E_COMPILE_BUDGET_EXCEEDED`。偏差 ≤20% 的实测按 Q6 推迟到 P2。
+
+### 10.6 模板门禁 `validateTemplate(ir)` 与三个启动模板
+
+`validateTemplate` = `validateIR(ir)` + 模板级阻断项（全部 `FORGE_E_TEMPLATE_GATE`）：`manifest.layer === "coarse"` 且 `reserved !== true`；`contract.weaknesses / forbid / acceptance` 各至少一条非空；合法的 `contract.failure{on[],fallback}`；`contract.contractTests` ≥ 3 条（`id` 唯一、`description` 非空、`assert` 求值为真）；至少一个带 `intent` 的可编译节点；intent 零方言污染。`FORGE_E_SELF_CERT_FAILED` 仍为 P2 预留，不产生。
+
+`contractTests[].assert` 支持的本地确定性断言（不调模型、不执行 IR）：`node-exists` / `node-field` / `node-schema-required` / `edge-exists` / `path-exists` / `no-path` / `port-no-path` / `loop-guarded` / `ir-field`（参数见 `docs/P1-decisions.md` §2）。
+
+| 模板 | 文件 | 看家断言（自带的 contractTests） | 契约哈希 |
+|---|---|---|---|
+| 故障修复·评审后合并 | `templates/repair-review-merge.json` | 验证未通过端口不可达 merge；验证通过可经人工确认到 merge；fix / merge 隔离；human_gate maxAsks=2 | `sha256:2ebb9d2e…7e0a` |
+| 证据研究简报 | `templates/research-brief.json` | 文档与网络并行检索且 `all` 汇合；冲突分支必进人工裁决；网页检索失败降级；cover-gap 补检 | `sha256:59a1f864…7c19` |
+| 功能切片交付 | `templates/feature-slice.json` | 契约缺失端口不可达实现；验收失败端口不可达 merge；minTests=3；implement / merge 隔离；两个条件分支 | `sha256:ef2f77e8…cf7d` |
+
+> 说明：三个模板的同类硬边界都写成了可执行的 `contractTests` 断言，**不是**只写在 `forbid` 文本里；完整哈希见 `test/p1.templates.test.js` 的 `GOLDEN`。
+
+### 10.7 P1 新增错误 / 警告码（`ERROR_CODES[*].producedBy` 标明归属）
+
+| 码 | 归属 | 触发 |
+|---|---|---|
+| `FORGE_E_CONTRACT_HASH_MISMATCH` | `verifyContractHash` | 产物契约哈希 / 快照不一致或缺失 |
+| `FORGE_E_DIALECT_INVALID` | `validateDialectDescriptor` | 方言描述不合法 / 方言文件缺失或坏 JSON |
+| `FORGE_E_TEMPLATE_GATE` | `validateTemplate` | 模板门禁未通过（见 10.6） |
+| `FORGE_E_COMPILE_DIALECT_UNKNOWN` | `compile` | 方言不在注册表 / 未指定 |
+| `FORGE_E_COMPILE_UNRESOLVED_PLACEHOLDER` | `compile` | 渲染结果残留 `{{…}}` |
+| `FORGE_E_COMPILE_BUDGET_EXCEEDED` | `compile` | 单节点 / 整份 / 三方言合计 token 估算超预算 |
+| `FORGE_E_COMPILE_CONTRACT_MISMATCH` | `compile` | 从产物抽出的契约块与 canonical 文本或哈希不一致 |
+| `FORGE_E_COMPILE_NEGATIVE_LIMIT` | `compile`（strict） | 否定式指令超过上限 |
+| `FORGE_E_COMPILE_EMPTY_INTENT` | `compile` | 净化后 intent.goal 为空 |
+| `FORGE_W_COMPILE_NEGATIVE_LIMIT` | `compile` | 否定式指令超过上限（非 strict，仅警告） |
+| `FORGE_W_COMPILE_SANITIZED` | `compile` | 净化器移除了角色扮演 / 模型名 / 方言标记 / 供应商技巧 |
+
+P0 的 22 个码不变；`validateIR` 的码由 P0 测试负责覆盖，`producedBy` 指向其它入口的码由 P1 测试负责覆盖（`test/validate.test.js` 的覆盖用例按 `producedBy` 过滤）。
+
+### 10.8 P1 明确不做
+
+DSH 宿主薄封装（按 Q7 放 P1 之后）、真实 runtime / 适配器 / UI 面板、其余 5 方言（qwen / kimi / glm / doubao / minimax）、其余 17 模板与 reserved 模板入库、自定义方言加载器、模板 `contractTests` 的真实重跑（需 runtime）、token 偏差实测（P2）。

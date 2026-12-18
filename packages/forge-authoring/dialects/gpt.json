@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "id": "gpt",
+  "label": "GPT",
+  "targetModelFamily": "gpt",
+  "description": "GPT 系列：按优先级分层的 Markdown 指令、独立的结果格式小节、显式自检；不使用任何供应商专属技巧。",
+  "style": {
+    "tone": "结构化、明确、可执行",
+    "languagePolicy": "与输入语言一致；中文输入时中文输出",
+    "reasoningPolicy": "只输出结论与必要依据，不输出内部思维草稿",
+    "outputFormat": "Markdown 分节；最终结果单独成节，必要时用编号列表",
+    "roles": ["system", "user"]
+  },
+  "blocks": {
+    "contractOpen": ["<!-- CONTRACT:BEGIN -->"],
+    "contractClose": ["<!-- CONTRACT:END -->"],
+    "nodeOpen": ["## Node: {{title}} ({{id}})"],
+    "nodeClose": [],
+    "promptOpen": [],
+    "promptClose": []
+  },
+  "contractTitle": "## Contract (single source of truth)",
+  "taskTitle": "## Orchestration Task",
+  "outputContractTitle": "## Output checklist",
+  "intentTitles": {
+    "goal": "Goal",
+    "context": "Context",
+    "constraints": "Constraints",
+    "acceptance": "Acceptance criteria",
+    "prohibitions": "Prohibitions"
+  },
+  "rules": [
+    "Work only within the contract and node instructions below.",
+    "If required information is missing, state the gap; do not invent facts, paths, or results.",
+    "Check the node acceptance criteria before submitting a result."
+  ],
+  "outputContract": [
+    "给出最终结果前，按当前节点验收标准逐条自检。",
+    "输出语言与输入一致。"
+  ]
+}

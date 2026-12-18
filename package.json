@@ -1,7 +1,7 @@
 {
   "name": "dsh-spinner",
-  "version": "0.1.0",
-  "description": "dsh-spinner P0：编排 IR 契约层 + 静态校验 CLI + 单规则治理器（explain / 危险动作规则）",
+  "version": "0.2.0",
+  "description": "dsh-spinner P0+P1：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 三方言编译器 / 表单与文本 DAG 投影 / 三个启动模板",
   "repository": {
     "type": "git",
     "url": "https://github.com/382quaii/dsh-spinner.git"
@@ -17,13 +17,26 @@
     "./errors": "./packages/core-contracts/errors.js",
     "./schema": "./packages/core-contracts/ir.schema.json",
     "./governor": "./packages/forge-governor/arbitrate.js",
-    "./governor/explain": "./packages/forge-governor/explain.js"
+    "./governor/explain": "./packages/forge-governor/explain.js",
+    "./authoring": "./packages/forge-authoring/index.js",
+    "./authoring/contract": "./packages/forge-authoring/contract.js",
+    "./authoring/compiler": "./packages/forge-authoring/compiler.js",
+    "./authoring/projection": "./packages/forge-authoring/projection.js",
+    "./authoring/template": "./packages/forge-authoring/validate-template.js",
+    "./authoring/dialects": "./packages/forge-authoring/dialects/index.js",
+    "./authoring/sanitize": "./packages/forge-authoring/sanitize.js",
+    "./authoring/lint": "./packages/forge-authoring/lint.js",
+    "./templates/*": "./templates/*"
   },
   "bin": {
-    "forge-validate": "./packages/forge-cli/bin/forge-validate.js"
+    "forge-validate": "./packages/forge-cli/bin/forge-validate.js",
+    "forge-compile": "./packages/forge-cli/bin/forge-compile.js",
+    "forge-project": "./packages/forge-cli/bin/forge-project.js"
   },
   "scripts": {
     "test": "node --test",
-    "validate": "node packages/forge-cli/bin/forge-validate.js"
+    "validate": "node packages/forge-cli/bin/forge-validate.js",
+    "compile": "node packages/forge-cli/bin/forge-compile.js",
+    "project": "node packages/forge-cli/bin/forge-project.js"
   }
 }

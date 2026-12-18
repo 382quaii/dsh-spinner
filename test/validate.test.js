@@ -569,10 +569,20 @@ test("错误码表：每个码都有 level 与中文 summary；错误码以 FORG
   assert.equal(ERROR_CODES.FORGE_E_SELF_CERT_FAILED.reserved, true);
 });
 
-test("测试覆盖：除预留码外，错误码表中的每个码都被至少一个用例实际产出过", () => {
+test("测试覆盖：validateIR 负责的码（除预留码外）都被至少一个用例实际产出过", () => {
   const reserved = Object.entries(ERROR_CODES).filter(([, m]) => m.reserved).map(([c]) => c);
   assert.deepEqual(reserved, ["FORGE_E_SELF_CERT_FAILED"]);
-  const missing = Object.keys(ERROR_CODES).filter((c) => !reserved.includes(c) && !producedCodes.has(c));
+  // P1 起码表还登记了其他入口产出的码（producedBy：compile / validateTemplate / …）；本文件只对 validateIR 的码负责，
+  // 其余码由对应的 P1 测试文件负责（见 test/p1-*.test.js 的覆盖用例）。
+  const ownedByValidateIR = Object.entries(ERROR_CODES)
+    .filter(([, m]) => (m.producedBy ?? "validateIR") === "validateIR")
+    .map(([c]) => c);
+  const missing = ownedByValidateIR.filter((c) => !reserved.includes(c) && !producedCodes.has(c));
   assert.deepEqual(missing, [], `以下错误码没有任何用例产出：${missing.join(", ")}`);
   assert.equal(producedCodes.has("FORGE_E_SELF_CERT_FAILED"), false);
+  // 每个非预留码必须能说清由谁产出；producedBy 不为空时必须是已知入口。
+  const knownProducers = new Set(["validateIR", "verifyContractHash", "validateDialectDescriptor", "validateTemplate", "compile"]);
+  for (const [code, meta] of Object.entries(ERROR_CODES)) {
+    if (meta.producedBy !== undefined) assert.ok(knownProducers.has(meta.producedBy), `${code} 的 producedBy ${meta.producedBy} 未登记`);
+  }
 });

@@ -1,0 +1,392 @@
+{
+  "formatVersion": 1,
+  "manifest": {
+    "id": "tpl.research-brief",
+    "name": "证据研究简报",
+    "version": "0.1.0",
+    "layer": "coarse",
+    "description": "并行检索文档与网络来源，评估证据缺口并最多补检一轮，提取主张、交叉核对冲突，冲突升级人工裁决，最后输出带出处的简报。",
+    "tags": ["starter", "research", "evidence"]
+  },
+  "contract": {
+    "inputs": [
+      { "name": "question", "label": "研究问题", "type": "string", "required": true, "schema": { "type": "string", "minLength": 1 } }
+    ],
+    "outputs": [
+      { "name": "research_brief", "label": "研究简报", "type": "string", "required": true, "schema": { "type": "string", "minLength": 1 } }
+    ],
+    "acceptance": [
+      "每条结论都附有来源，没有来源支撑的判断只以“证据不足”标注，不作为结论",
+      "文档检索与网络检索并行进行，再汇合一起去重",
+      "来源不足或覆盖不够时再补检最多 1 轮补充检索",
+      "来源之间存在冲突时先经人工裁决，再写入简报",
+      "网络检索不可用时降级为只用文档来源，并在简报中说明覆盖受限"
+    ],
+    "weaknesses": [
+      "P1 的检索节点只是给子代理的意图，不内置真实检索引擎",
+      "补检固定为最多一轮，复杂问题需要多轮时依赖人工再次发起"
+    ],
+    "forbid": [
+      "不得在没有来源的情况下给出确定结论",
+      "不得把冲突双方的任一说法直接写成定论",
+      "不得把未取得的来源声称为已取得"
+    ],
+    "budget": { "tokens": 120000, "wallMs": 2400000, "cost": 0 },
+    "failure": {
+      "on": ["检索来源数量不足且补充检索后仍不足", "来源结论相互冲突且人工未裁决"],
+      "fallback": "输出证据不足清单与缺口说明，不给出确定性结论；冲突未裁决时只列两边说法与出处"
+    },
+    "contractTests": [
+      {
+        "id": "rs-merge-waits-for-docs-and-web",
+        "description": "文档与网络两路都接入 merge_sources",
+        "assert": { "type": "edge-exists", "from": { "node": "search_web", "port": "sources" }, "to": { "node": "merge_sources", "port": "web" } }
+      },
+      {
+        "id": "rs-merge-strategy-all",
+        "description": "来源汇合使用 all 策略",
+        "assert": { "type": "node-field", "node": "merge_sources", "path": "join.strategy", "equals": "all" }
+      },
+      {
+        "id": "rs-conflict-goes-to-human",
+        "description": "冲突分支接入人工裁决",
+        "assert": { "type": "edge-exists", "from": { "node": "route_conflict", "port": "has_conflict" }, "to": { "node": "human_review", "port": "go" } }
+      },
+      {
+        "id": "rs-cross-check-has-conflict-count",
+        "description": "交叉核对产出 verified_claims / conflicts / conflict_count",
+        "assert": { "type": "node-schema-required", "node": "cross_check", "direction": "output", "fields": ["verified_claims", "conflicts", "conflict_count"] }
+      },
+      {
+        "id": "rs-web-degrades-gracefully",
+        "description": "网络检索失败时走默认输出（降级）",
+        "assert": { "type": "node-field", "node": "search_web", "path": "onError", "equals": "default" }
+      },
+      {
+        "id": "rs-has-gap-branching",
+        "description": "至少有两个条件分支节点（覆盖判断与冲突判断）",
+        "assert": { "type": "node-exists", "match": { "kind": "branch" }, "min": 2 }
+      },
+      {
+        "id": "rs-output-named-research-brief",
+        "description": "契约输出名为 research_brief",
+        "assert": { "type": "ir-field", "path": "contract.outputs.0.name", "equals": "research_brief" }
+      }
+    ]
+  },
+  "graph": { "mode": "dataflow", "loopControllers": [], "joins": [], "state": [] },
+  "nodes": [
+    {
+      "id": "start",
+      "label": "接收研究问题",
+      "kind": "atom",
+      "impl": "user_input",
+      "schema": {
+        "input": { "type": "object", "properties": {}, "required": [] },
+        "output": { "type": "object", "properties": { "question": { "type": "string" } }, "required": ["question"] }
+      }
+    },
+    {
+      "id": "plan_queries",
+      "label": "拆解检索计划",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "把研究问题拆成 2 到 4 个互补的检索查询，覆盖不同关键词与不同子问题。",
+        "context": "这些查询会同时发给文档检索与网络检索两路。",
+        "constraints": ["每条查询是一个可直接检索的短句", "查询之间尽量覆盖问题的不同侧面"],
+        "acceptance": ["search_queries 是 2 到 4 个非空字符串", "合起来能覆盖研究问题的主要概念"],
+        "prohibitions": ["不要输出与研究问题无关的查询"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "question": { "type": "string" } }, "required": ["question"] },
+        "output": { "type": "object", "properties": { "search_queries": { "type": "array", "items": { "type": "string" } } }, "required": ["search_queries"] }
+      }
+    },
+    {
+      "id": "search_docs",
+      "label": "文档检索",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "用检索查询在团队文档与知识库中查找相关来源，记录每条的标题、定位与要点。",
+        "context": "文档检索与网络检索并行，结果会汇合去重。",
+        "constraints": ["每条来源包含 title、locator、excerpt、query", "与问题无关的命中放入结果时标注低相关"],
+        "acceptance": ["返回 sources 数组，可能为空", "每条来源都能按 locator 回查"],
+        "prohibitions": ["不要编造未检索到的文档条目"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "search_queries": { "type": "array", "items": { "type": "string" } } }, "required": ["search_queries"] },
+        "output": { "type": "object", "properties": { "sources": { "type": "array" } }, "required": ["sources"] }
+      }
+    },
+    {
+      "id": "search_web",
+      "label": "网络检索",
+      "kind": "atom",
+      "impl": "subagent",
+      "onError": "default",
+      "defaultOutput": { "sources": [] },
+      "intent": {
+        "goal": "用检索查询在公开网络中查找相关来源，记录标题、链接、摘录与检索时间。",
+        "context": "网络检索可能与文档检索并行；网络不可用时返回空列表并说明原因。",
+        "constraints": ["每条来源包含 title、url、excerpt、query", "优先一手来源与近期来源，并标注每条的发布时间（若可得）"],
+        "acceptance": ["返回 sources 数组，可能为空", "每条来源带可访问的 url"],
+        "prohibitions": ["不要编造未实际访问到的网页"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "search_queries": { "type": "array", "items": { "type": "string" } } }, "required": ["search_queries"] },
+        "output": { "type": "object", "properties": { "sources": { "type": "array" } }, "required": ["sources"] }
+      }
+    },
+    {
+      "id": "merge_sources",
+      "label": "汇合并去重来源",
+      "kind": "join",
+      "join": { "strategy": "all" },
+      "schema": {
+        "input": { "type": "object", "properties": { "docs": { "type": "array" }, "web": { "type": "array" } }, "required": ["docs", "web"] },
+        "output": { "type": "object", "properties": { "merged": { "type": "array" }, "source_count": { "type": "number" } }, "required": ["merged", "source_count"] }
+      }
+    },
+    {
+      "id": "assess_gaps",
+      "label": "评估证据缺口",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "对照研究问题检查现有来源覆盖了哪些子问题、还缺什么，判断是否需要补充检索。",
+        "context": "现有来源已由文档与网络两路汇合；评估结果决定是否进入补充检索。",
+        "constraints": ["gap_notes 逐条写出未覆盖的子问题与现有来源的薄弱处", "来源不足以回答核心子问题时 has_gap 为 true"],
+        "acceptance": ["has_gap 与 gap_notes 的结论一致", "gap_notes 指向具体缺失的证据类型或子问题"],
+        "prohibitions": ["不要用推测填补缺失的证据"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "question": { "type": "string" }, "merged": { "type": "array" }, "source_count": { "type": "number" } }, "required": ["question", "merged", "source_count"] },
+        "output": { "type": "object", "properties": { "has_gap": { "type": "boolean" }, "gap_notes": { "type": "string" } }, "required": ["has_gap", "gap_notes"] }
+      }
+    },
+    {
+      "id": "route_coverage",
+      "label": "覆盖是否充分",
+      "kind": "branch",
+      "schema": {
+        "input": { "type": "object", "properties": { "has_gap": { "type": "boolean" } }, "required": ["has_gap"] },
+        "output": { "type": "object", "properties": { "gap": { "type": "string" }, "covered": { "type": "string" } }, "required": ["gap", "covered"] }
+      },
+      "cases": [
+        { "condition": "has_gap === true", "port": "gap", "priority": 1 },
+        { "condition": "has_gap === false", "port": "covered", "priority": 2 }
+      ],
+      "elsePort": "gap"
+    },
+    {
+      "id": "clean_gate",
+      "label": "首轮证据直接通过",
+      "kind": "join",
+      "join": { "strategy": "all" },
+      "schema": {
+        "input": { "type": "object", "properties": { "merged": { "type": "array" }, "clean_signal": { "type": "string" } }, "required": ["merged", "clean_signal"] },
+        "output": { "type": "object", "properties": { "combined": { "type": "array" }, "rounds": { "type": "number" } }, "required": ["combined", "rounds"] }
+      }
+    },
+    {
+      "id": "followup_queries",
+      "label": "生成补充检索查询",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "针对证据缺口生成 1 到 3 条补充检索查询，专门覆盖缺失的子问题。",
+        "context": "补充检索最多进行一轮；缺失点写在 gap_notes 中。",
+        "constraints": ["每条查询直接指向缺口中的某个子问题", "查询措辞与首轮查询明显不同"],
+        "acceptance": ["followup_queries 是 1 到 3 个非空字符串", "每条都能对应到 gap_notes 的某条缺口"],
+        "prohibitions": ["不要重复首轮已经用过的查询"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "question": { "type": "string" }, "gap_notes": { "type": "string" }, "gate": { "type": "string" } }, "required": ["question", "gap_notes", "gate"] },
+        "output": { "type": "object", "properties": { "followup_queries": { "type": "array", "items": { "type": "string" } } }, "required": ["followup_queries"] }
+      }
+    },
+    {
+      "id": "followup_search",
+      "label": "执行补充检索",
+      "kind": "atom",
+      "impl": "subagent",
+      "isolation": "worktree",
+      "intent": {
+        "goal": "执行补充检索查询，收集新增来源并标注它们填补了哪条缺口。",
+        "context": "补充检索只有这一轮，结果将并入证据集合。",
+        "constraints": ["每条新增来源包含 title、locator 或 url、excerpt、query", "只保留与缺口相关的命中"],
+        "acceptance": ["返回 extra_sources 数组，可能为空", "每条来源可回查且注明填补的缺口"],
+        "prohibitions": ["不要把首轮已有来源重复计入新增结果"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "followup_queries": { "type": "array", "items": { "type": "string" } }, "gate": { "type": "string" } }, "required": ["followup_queries", "gate"] },
+        "output": { "type": "object", "properties": { "extra_sources": { "type": "array" } }, "required": ["extra_sources"] }
+      }
+    },
+    {
+      "id": "followup_merge",
+      "label": "合并补充证据",
+      "kind": "join",
+      "join": { "strategy": "all" },
+      "schema": {
+        "input": { "type": "object", "properties": { "first_pass": { "type": "array" }, "extra_sources": { "type": "array" }, "gap_notes": { "type": "string" } }, "required": ["first_pass", "extra_sources", "gap_notes"] },
+        "output": { "type": "object", "properties": { "combined": { "type": "array" }, "rounds": { "type": "number" } }, "required": ["combined", "rounds"] }
+      }
+    },
+    {
+      "id": "evidence_join",
+      "label": "汇合两路证据集合",
+      "kind": "join",
+      "join": { "strategy": "any" },
+      "schema": {
+        "input": { "type": "object", "properties": { "clean_combined": { "type": "array" }, "followup_combined": { "type": "array" } }, "required": ["clean_combined", "followup_combined"] },
+        "output": { "type": "object", "properties": { "combined": { "type": "array" }, "rounds": { "type": "number" } }, "required": ["combined", "rounds"] }
+      }
+    },
+    {
+      "id": "extract_claims",
+      "label": "提取带出处的主张",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "从证据集合中逐条提取可以直接支撑研究问题回答的主张，并为每条主张标出来源。",
+        "context": "证据集合来自首轮检索或补检后的合并；之后会有独立的交叉核对。",
+        "constraints": ["每条主张包含 statement、source_ids、excerpt", "source_ids 只能引用证据集合里真实存在的来源", "证据不足的判断单独放入 claims 并标注 insufficient"],
+        "acceptance": ["claims 中每条的 source_ids 至少有一个真实来源，或明确标记 insufficient", "statement 不超出 excerpt 能支撑的范围"],
+        "prohibitions": ["不要给没有来源的陈述编造引用"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "question": { "type": "string" }, "combined": { "type": "array" }, "rounds": { "type": "number" } }, "required": ["question", "combined", "rounds"] },
+        "output": { "type": "object", "properties": { "claims": { "type": "array" } }, "required": ["claims"] }
+      }
+    },
+    {
+      "id": "cross_check",
+      "label": "交叉核对来源",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "对每条主张做跨来源核对，把一致的放入 verified_claims，把来源之间相互矛盾的部分放入 conflicts，并统计冲突数量。",
+        "context": "冲突数量会决定是否升级人工裁决；无法核对的单源主张要标注单源支撑。",
+        "constraints": ["每条 verified_claims 至少被两个独立来源支持，或明确标注 single-source", "conflicts 每条写明相互矛盾的两方说法与各自来源", "conflict_count 等于 conflicts 的条数"],
+        "acceptance": ["verified_claims 与 conflicts 都只包含有来源的内容", "conflict_count 与 conflicts 长度一致"],
+        "prohibitions": ["不要把相互矛盾的说法合并成一条确定结论"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "question": { "type": "string" }, "claims": { "type": "array" } }, "required": ["question", "claims"] },
+        "output": { "type": "object", "properties": { "verified_claims": { "type": "array" }, "conflicts": { "type": "array" }, "conflict_count": { "type": "number" } }, "required": ["verified_claims", "conflicts", "conflict_count"] }
+      }
+    },
+    {
+      "id": "route_conflict",
+      "label": "是否存在来源冲突",
+      "kind": "branch",
+      "schema": {
+        "input": { "type": "object", "properties": { "conflict_count": { "type": "number" } }, "required": ["conflict_count"] },
+        "output": { "type": "object", "properties": { "has_conflict": { "type": "string" }, "clean": { "type": "string" } }, "required": ["has_conflict", "clean"] }
+      },
+      "cases": [
+        { "condition": "conflict_count > 0", "port": "has_conflict", "priority": 1 },
+        { "condition": "conflict_count === 0", "port": "clean", "priority": 2 }
+      ],
+      "elsePort": "has_conflict"
+    },
+    {
+      "id": "human_review",
+      "label": "人工裁决冲突",
+      "kind": "human_gate",
+      "question": "检索到的来源对部分事实存在相互矛盾的说法。请阅读 conflicts 后给出裁决意见：采信任一方、要求标注证据不足，或要求继续查证。",
+      "requiredParams": [
+        { "name": "review_note", "label": "裁决意见", "type": "string", "required": true }
+      ],
+      "maxAsks": 2,
+      "schema": {
+        "input": { "type": "object", "properties": { "question": { "type": "string" }, "conflicts": { "type": "array" }, "go": { "type": "string" } }, "required": ["question", "conflicts", "go"] },
+        "output": { "type": "object", "properties": { "review_note": { "type": "string" } }, "required": ["review_note"] }
+      }
+    },
+    {
+      "id": "review_join",
+      "label": "汇合裁决结论",
+      "kind": "join",
+      "join": { "strategy": "any" },
+      "schema": {
+        "input": { "type": "object", "properties": { "clean_signal": { "type": "string" }, "review_done": { "type": "string" } }, "required": ["clean_signal", "review_done"] },
+        "output": { "type": "object", "properties": { "review_note": { "type": "string" } }, "required": ["review_note"] }
+      }
+    },
+    {
+      "id": "compose_brief",
+      "label": "撰写研究简报",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "把核实后的主张、来源冲突与人工裁决整合成一份带出处的证据研究简报。",
+        "context": "绿色路径没有冲突时 review_note 来自汇合节点表示无需裁决；有冲突时它是人工给出的裁决意见。",
+        "constraints": ["brief 分为：结论要点、证据与出处、冲突与裁决、证据不足清单、方法与覆盖范围", "每条结论后标注来源 id", "没有来源支撑的判断写入证据不足清单", "覆盖受限时在方法一节说明哪一路检索缺失"],
+        "acceptance": ["brief 中每条结论都有来源标注", "所有 conflicts 及对应裁决都出现在冲突一节", "没有来源的推断只出现在证据不足清单"],
+        "prohibitions": ["不要写出没有来源标注的结论"]
+      },
+      "schema": {
+        "input": { "type": "object", "properties": { "question": { "type": "string" }, "verified_claims": { "type": "array" }, "conflicts": { "type": "array" }, "review_note": { "type": "string" } }, "required": ["question", "verified_claims", "conflicts", "review_note"] },
+        "output": { "type": "object", "properties": { "brief": { "type": "string" } }, "required": ["brief"] }
+      }
+    },
+    {
+      "id": "report",
+      "label": "输出研究简报",
+      "kind": "atom",
+      "impl": "output",
+      "isOutput": true,
+      "schema": {
+        "input": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] },
+        "output": { "type": "object", "properties": {}, "required": [] }
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e-start-plan", "from": { "node": "start", "port": "question" }, "to": { "node": "plan_queries", "port": "question" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-plan-docs", "from": { "node": "plan_queries", "port": "search_queries" }, "to": { "node": "search_docs", "port": "search_queries" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-plan-web", "from": { "node": "plan_queries", "port": "search_queries" }, "to": { "node": "search_web", "port": "search_queries" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-docs-merge", "from": { "node": "search_docs", "port": "sources" }, "to": { "node": "merge_sources", "port": "docs" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-web-merge", "from": { "node": "search_web", "port": "sources" }, "to": { "node": "merge_sources", "port": "web" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-start-assess", "from": { "node": "start", "port": "question" }, "to": { "node": "assess_gaps", "port": "question" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-merge-assess", "from": { "node": "merge_sources", "port": "merged" }, "to": { "node": "assess_gaps", "port": "merged" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-merge-assess-count", "from": { "node": "merge_sources", "port": "source_count" }, "to": { "node": "assess_gaps", "port": "source_count" }, "kind": "data", "data": { "type": "number" } },
+    { "id": "e-assess-route", "from": { "node": "assess_gaps", "port": "has_gap" }, "to": { "node": "route_coverage", "port": "has_gap" }, "kind": "data", "data": { "type": "boolean" } },
+    { "id": "e-merge-clean", "from": { "node": "merge_sources", "port": "merged" }, "to": { "node": "clean_gate", "port": "merged" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-route-clean", "from": { "node": "route_coverage", "port": "covered" }, "to": { "node": "clean_gate", "port": "clean_signal" }, "kind": "control", "data": { "type": "control" } },
+    { "id": "e-route-followup-gate", "from": { "node": "route_coverage", "port": "gap" }, "to": { "node": "followup_queries", "port": "gate" }, "kind": "control", "data": { "type": "control" } },
+    { "id": "e-start-followup-q", "from": { "node": "start", "port": "question" }, "to": { "node": "followup_queries", "port": "question" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-assess-followup-gap", "from": { "node": "assess_gaps", "port": "gap_notes" }, "to": { "node": "followup_queries", "port": "gap_notes" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-followup-q-search", "from": { "node": "followup_queries", "port": "followup_queries" }, "to": { "node": "followup_search", "port": "followup_queries" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-route-followup-search-gate", "from": { "node": "route_coverage", "port": "gap" }, "to": { "node": "followup_search", "port": "gate" }, "kind": "control", "data": { "type": "control" } },
+    { "id": "e-merge-followup-first", "from": { "node": "merge_sources", "port": "merged" }, "to": { "node": "followup_merge", "port": "first_pass" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-followup-search-extra", "from": { "node": "followup_search", "port": "extra_sources" }, "to": { "node": "followup_merge", "port": "extra_sources" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-assess-followup-merge", "from": { "node": "assess_gaps", "port": "gap_notes" }, "to": { "node": "followup_merge", "port": "gap_notes" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-clean-evidence", "from": { "node": "clean_gate", "port": "combined" }, "to": { "node": "evidence_join", "port": "clean_combined" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-followup-evidence", "from": { "node": "followup_merge", "port": "combined" }, "to": { "node": "evidence_join", "port": "followup_combined" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-evidence-claims", "from": { "node": "evidence_join", "port": "combined" }, "to": { "node": "extract_claims", "port": "combined" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-evidence-claims-rounds", "from": { "node": "evidence_join", "port": "rounds" }, "to": { "node": "extract_claims", "port": "rounds" }, "kind": "data", "data": { "type": "number" } },
+    { "id": "e-start-claims", "from": { "node": "start", "port": "question" }, "to": { "node": "extract_claims", "port": "question" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-claims-cross", "from": { "node": "extract_claims", "port": "claims" }, "to": { "node": "cross_check", "port": "claims" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-start-cross", "from": { "node": "start", "port": "question" }, "to": { "node": "cross_check", "port": "question" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-cross-route", "from": { "node": "cross_check", "port": "conflict_count" }, "to": { "node": "route_conflict", "port": "conflict_count" }, "kind": "data", "data": { "type": "number" } },
+    { "id": "e-route-conflict-human", "from": { "node": "route_conflict", "port": "has_conflict" }, "to": { "node": "human_review", "port": "go" }, "kind": "control", "data": { "type": "control" } },
+    { "id": "e-start-human", "from": { "node": "start", "port": "question" }, "to": { "node": "human_review", "port": "question" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-cross-human", "from": { "node": "cross_check", "port": "conflicts" }, "to": { "node": "human_review", "port": "conflicts" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-route-clean-review", "from": { "node": "route_conflict", "port": "clean" }, "to": { "node": "review_join", "port": "clean_signal" }, "kind": "control", "data": { "type": "control" } },
+    { "id": "e-human-review-join", "from": { "node": "human_review", "port": "review_note" }, "to": { "node": "review_join", "port": "review_done" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-start-compose", "from": { "node": "start", "port": "question" }, "to": { "node": "compose_brief", "port": "question" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-cross-compose-verified", "from": { "node": "cross_check", "port": "verified_claims" }, "to": { "node": "compose_brief", "port": "verified_claims" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-cross-compose-conflicts", "from": { "node": "cross_check", "port": "conflicts" }, "to": { "node": "compose_brief", "port": "conflicts" }, "kind": "data", "data": { "type": "array" } },
+    { "id": "e-review-compose", "from": { "node": "review_join", "port": "review_note" }, "to": { "node": "compose_brief", "port": "review_note" }, "kind": "data", "data": { "type": "string" } },
+    { "id": "e-compose-report", "from": { "node": "compose_brief", "port": "brief" }, "to": { "node": "report", "port": "text" }, "kind": "data", "data": { "type": "string" } }
+  ],
+  "loops": [],
+  "joins": [],
+  "bindings": [],
+  "meta": { "author": "dsh-spinner", "source": "human", "contractTests": [], "changelog": [] }
+}

@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "id": "deepseek",
+  "label": "DeepSeek",
+  "targetModelFamily": "deepseek",
+  "description": "DeepSeek 系列：清晰的 Markdown 结构 + 直接、可核对的指令；不使用任何供应商专属技巧。",
+  "style": {
+    "tone": "直接、克制，先给结论再给依据",
+    "languagePolicy": "与输入语言一致；中文输入时中文输出",
+    "reasoningPolicy": "只在需要推理时给出必要依据，不输出内部思维草稿",
+    "outputFormat": "Markdown：标题 + 短段落 + 必要时列表或表格",
+    "roles": ["system", "user"]
+  },
+  "blocks": {
+    "contractOpen": ["<!-- dsh-spinner:contract:begin -->"],
+    "contractClose": ["<!-- dsh-spinner:contract:end -->"],
+    "nodeOpen": ["### 节点 {{title}}"],
+    "nodeClose": [],
+    "promptOpen": [],
+    "promptClose": []
+  },
+  "contractTitle": "## 契约（唯一事实来源，逐字保留）",
+  "taskTitle": "## 任务",
+  "outputContractTitle": "## 输出自检",
+  "intentTitles": {
+    "goal": "目标",
+    "context": "背景",
+    "constraints": "约束",
+    "acceptance": "验收标准",
+    "prohibitions": "禁止事项"
+  },
+  "rules": [
+    "只依据契约与节点中的信息工作。",
+    "缺少信息时明确说明缺口；不编造事实、路径或结果。",
+    "按各节点的验收标准自查后再提交结果。"
+  ],
+  "outputContract": [
+    "按当前节点的验收标准逐条自检，满足后再给出最终结果。",
+    "输出语言与输入一致。"
+  ]
+}
