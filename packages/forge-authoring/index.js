@@ -6,3 +6,4 @@ export { validateTemplate, evaluateAssertion } from "./validate-template.js";
 export { validateDialectDescriptor, loadDialect, loadDialects, DIALECT_DIR, BUILTIN_DIALECT_IDS } from "./dialects/index.js";
 export { sanitizeIntentText, scanText } from "./sanitize.js";
 export { collectIntentTexts, scanDialectPollution, validateIntentShape } from "./lint.js";
+export { defaultCustomDialectDir, loadCustomDialects, loadAllDialects, verifyDialectContract, explainDialectErrors } from "./dialect-loader.js";

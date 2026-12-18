@@ -1,4 +1,4 @@
-// 方言注册表：数据驱动（dialects/*.json），三个内置方言 deepseek / claude / gpt。
+// 方言注册表：数据驱动（dialects/*.json），八个内置方言 deepseek / claude / gpt / gemini / kimi / qwen / grok / generic。
 // 校验只做结构（FORGE_E_DIALECT_INVALID）；未知方言在编译时由 compiler 报 FORGE_E_COMPILE_DIALECT_UNKNOWN。
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { isPlainObject } from "../../core-contracts/schema-lite.js";
 
 export const DIALECT_DIR = path.dirname(fileURLToPath(import.meta.url));
-export const BUILTIN_DIALECT_IDS = Object.freeze(["deepseek", "claude", "gpt"]);
+export const BUILTIN_DIALECT_IDS = Object.freeze(["deepseek", "claude", "gpt", "gemini", "kimi", "qwen", "grok", "generic"]);
 
 const BLOCK_KEYS = ["contractOpen", "contractClose", "nodeOpen", "nodeClose", "promptOpen", "promptClose"];
 const INTENT_TITLE_KEYS = ["goal", "context", "constraints", "acceptance", "prohibitions"];

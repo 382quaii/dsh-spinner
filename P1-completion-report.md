@@ -4,6 +4,7 @@
 - **版本**：`0.2.0`（P0 + P1）
 - **后续**：同日已加 P1.5 DSH Host 薄封装（`0.3.0`，见 `docs/P1.5-DSH-wrapper.md` 与 README §11）。
 - **再后续**：P3a（`0.5.0`）把 join 的 `outputMapping` 纳入契约边界并更新模板/黄金哈希；本文中的模板哈希与 token 估算为 P1 快照，当前值见 README §10.6 / §13 与 `P3a-completion-report.md`。
+- **方言扩展**：P3b（`0.6.0`）已把方言扩到 8 个内置（+ gemini / kimi / qwen / grok / generic）并加自定义方言加载器；本文「三方言」的描述是 P1 当时范围。
 - **仓库**：`382quaii/dsh-spinner`（本地 `D:\86135\Documents\dsh\workspace\dsh-spinner`）
 - **依据**：`../dsh-forge-architecture.md` §5（方言）/ §7（模板）/ §11.1、§11.3 / §12 / §13.1 决定 43；`../dsh-spinner-P1-plan.md`；`docs/P1-decisions.md`（Q1–Q7 全部按默认，用户 2026-12-17 确认、2026-12-18 指示开工）。
 - **范围**：P1 = 契约哈希 + 三方言编译器 + 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁（另含 Q7 之前不做的 DSH 薄封装；见 §5）。
@@ -125,7 +126,7 @@ node --test --test-isolation=none
 
 - **P1 之后（Q7）**：已交付 — P1.5 `0.3.0` 的 DSH 薄封装注册三个工具 `spinner_validate / spinner_compile / spinner_project`（bundle manifest + Host 入口，不引入 runtime，不含 UI）；见 `docs/P1.5-DSH-wrapper.md`。
 - **P2 运行时**：真正执行三个模板（join 输出计算、human_gate 暂停恢复、subagent 适配器）；届时再评估模板中 `join` 节点输出现象（如 `clean_gate` 的 `rounds` / `review_join` 的 `review_note`）需要 runtime 规则支撑。
-- **P2 模板治理**：`contractTests` 真实重跑 + `FORGE_E_SELF_CERT_FAILED`；`definitions` 实例化展开；token 偏差实测；方言注册表扩展（qwen/kimi/glm/doubao/minimax）与自定义方言加载。
+- **P2 模板治理**：`contractTests` 真实重跑 + `FORGE_E_SELF_CERT_FAILED`；`definitions` 实例化展开；token 偏差实测；方言注册表扩展（gemini / kimi / qwen / grok / generic，**已由 P3b 交付**）与自定义方言加载。
 - **待架构确认**：`contract.minTests` 是否保留；`contractCore` 字段清单是否增减；否定式指令上限默认警告是否符合预期。
 
 ---

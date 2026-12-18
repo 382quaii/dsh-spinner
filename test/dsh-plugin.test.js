@@ -63,7 +63,7 @@ const getDef = (defs, name) => defs.find((d) => d.name === name);
 test("bundle manifest 与包根入口：dsh.bundle.patch 指向 cordis.patch.yml，main/exports 指向 index.js，引用文件都存在", () => {
   const pj = readJson("package.json");
   assert.equal(pj.name, "dsh-spinner");
-  assert.equal(pj.version, "0.5.0");
+  assert.equal(pj.version, "0.6.0");
   assert.equal(pj.main, "./index.js");
   assert.equal(pj.exports["."], "./index.js");
   assert.equal(pj.exports["./validate"], "./packages/core-contracts/validate.js");
@@ -93,7 +93,7 @@ test("包根导出：保留库 API 的命名导出，并新增 DSH 插件需要�
   for (const fn of ["validateIR", "validateTemplate", "compile", "compileAll", "contractHash", "projectForm", "projectTextDag", "toMermaid", "canonicalJson"]) {
     assert.equal(typeof pkg[fn], "function", `根入口应导出 ${fn}`);
   }
-  assert.equal(pkg.PLUGIN_VERSION, "0.5.0");
+  assert.equal(pkg.PLUGIN_VERSION, "0.6.0");
   assert.equal(pkg.default, undefined, "根出口不再默认导出 validateIR（避免被宿主误当作插件函数）；请从 dsh-spinner/validate 默认导入");
   assert.deepEqual([...TOOL_NAMES], ["spinner_validate", "spinner_compile", "spinner_project"]);
   assert.deepEqual([...STARTER_TEMPLATES], ["feature-slice", "repair-review-merge", "research-brief"]);
@@ -127,7 +127,7 @@ test("apply：通过 ctx.effect 注册三个工具；卸载时调用全部 dispo
   assert.deepEqual(Object.keys(valid.parameters.properties).sort(), ["file", "gate", "ir", "strict", "template"]);
   const comp = getDef(state.defs, "spinner_compile");
   assert.deepEqual(Object.keys(comp.parameters.properties).sort(), ["dialect", "file", "gate", "ir", "now", "strict", "template"]);
-  assert.deepEqual(comp.parameters.properties.dialect.enum, ["deepseek", "claude", "gpt"]);
+  assert.deepEqual(comp.parameters.properties.dialect.enum, ["deepseek", "claude", "gpt", "gemini", "kimi", "qwen", "grok", "generic"]);
   const proj = getDef(state.defs, "spinner_project");
   assert.deepEqual(Object.keys(proj.parameters.properties).sort(), ["file", "format", "ir", "template"]);
   assert.deepEqual(proj.parameters.properties.format.enum, ["form", "dag", "mermaid"]);
@@ -285,7 +285,7 @@ test("spinner_compile：单方言 / 全方言、gate、now 可复现；产物 co
 
   const all = await invoke(compileTool, { template: "feature-slice", now: NOW });
   assert.equal(all.ok, true, JSON.stringify(all.errors));
-  assert.deepEqual(all.artifacts.map((x) => x.dialect.id), ["deepseek", "claude", "gpt"]);
+  assert.deepEqual(all.artifacts.map((x) => x.dialect.id), ["deepseek", "claude", "gpt", "gemini", "kimi", "qwen", "grok", "generic"]);
   assert.equal(all.contractHash, GOLDEN["feature-slice"]);
   for (const x of all.artifacts) {
     assert.equal(x.contractHash, all.contractHash);
@@ -319,7 +319,7 @@ test("spinner_compile：门禁失败 / 非法 IR / 未知方言 / 否定式超�
   assert.deepEqual(badIr.artifacts, []);
   assert.ok(badIr.errors.some((e) => e.code === "FORGE_E_BARE_EDGE"));
 
-  const unknown = await invoke(compileTool, { template: "feature-slice", dialect: "gemini" });
+  const unknown = await invoke(compileTool, { template: "feature-slice", dialect: "llama" });
   assert.equal(unknown.ok, false);
   assert.deepEqual(unknown.artifacts, []);
   assert.equal(unknown.errors[0].code, "FORGE_E_COMPILE_DIALECT_UNKNOWN");

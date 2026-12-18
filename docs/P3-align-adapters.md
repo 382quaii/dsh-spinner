@@ -4,6 +4,7 @@
 - 版本：`0.5.0`
 - 依据：`P2-completion-report.md` §4.7（join 输出映射不完整）/ §4.3（tool/http 适配器未完整）；主规范 §4.2 适配器契约（`subagent / tool / human_gate / http`）。
 - 本轮范围（用户指定）：① 对齐 join 输出映射；② 完整 `tool` / `http` 适配器。不含：其余 5 方言、org 层、重试策略、真实模型评测、UI。
+- 后续：P3b（`0.6.0`）已补齐其余 5 个内置方言（gemini / kimi / qwen / grok / generic）与自定义方言加载器，见 `docs/P3b-dialects.md`。
 
 ## 1. join 输出映射语义（`node.outputMapping`）
 
@@ -124,4 +125,4 @@ const http = createHttpAdapter({ fetchImpl, defaultHeaders, throwOnError: true, 
 - `bounds.retries` 重试策略（运行时仍未实现）、`activeMs` 统计。
 - join 输出映射的类型校验（目前只校验端口名与表达式形状；不推断输出类型是否与 schema 一致）。
 - HTTP 高级选项（认证签名、代理、证书 pinning、重定向限制、响应大小上限）不在本轮；由注入的 fetch 或后续版本负责。
-- 其余 5 方言、自定义方言加载、org 层、真实模型 contractTests / token 实测、UI。
+- 其余 5 方言、自定义方言加载（**已由 P3b 交付**）、org 层、真实模型 contractTests / token 实测、UI。

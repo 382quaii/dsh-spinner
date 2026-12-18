@@ -1,6 +1,6 @@
-# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime + P3a（join 映射与 tool/http 适配器）
+# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime + P3a + P3b（八方言与自定义方言加载）
 
-> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）；P2 交付 **`forge-runtime`**（调度器 `next(state, ir)`、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算）。
+> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）；P2 交付 **`forge-runtime`**（调度器 `next(state, ir)`、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算）；P3a 对齐 **join 输出映射**（`node.outputMapping` 纳入契约边界、内置求值器、三个模板的 join 显式映射）并补齐 **`tool` / `http` 适配器**；P3b 补齐 **五个方言（gemini / kimi / qwen / grok / generic）→ 共 8 个内置方言** + **自定义方言加载器**（字段完整 + 契约一致性检查，`~/.dsh/forge/dialects/*.json`）。
 > 纯 JavaScript（Node ≥ 20，ESM），**零运行时依赖**；不联网、不调用模型、不执行子进程、不执行 IR。
 > 单源规范：`../dsh-forge-architecture.md`（主规范）；入口清单：`../dsh-forge-P0-handoff.md`。二者冲突时以主规范为准。
 > **名称**：项目与 npm 包名是 `dsh-spinner`（2026-12-17 由 `dsh-forge` 改名；GitHub 仓库 `382quaii/dsh-spinner`）。主规范的文件名、架构层固有的 `forge-*` 包目录、`FORGE_E_*` 错误码与 CLI 命令 `forge-validate` 沿用原名，不在改名范围。
@@ -21,13 +21,15 @@ dsh-spinner/
 │  │  └─ validate.js        # validateIR(ir) -> { ok, errors[], warnings[] }
 │  ├─ forge-authoring/      # P1：作者层（编译 / 投影 / 模板门禁）
 │  │  ├─ contract.js        # canonicalJson / contractCore / contractHash / verifyContractHash
-│  │  ├─ compiler.js        # compile / compileAll → 三方言产物
+│  │  ├─ compiler.js        # compile / compileAll → 八方言产物（可含自定义方言）
 │  │  ├─ projection.js      # projectForm / projectTextDag / toMermaid
 │  │  ├─ validate-template.js # validateTemplate(ir) 模板门禁 + 确定性断言
 │  │  ├─ sanitize.js        # intent 净化器 + 污染扫描
 │  │  ├─ lint.js            # intent 污染扫描 / 结构校验
+│  │  ├─ dialect-loader.js  # P3b：自定义方言加载 / 校验 / explainDialectErrors / loadAllDialects
+│  │  ├─ probe-ir.json      # P3b：自定义方言契约一致性检查用的探针 IR
 │  │  ├─ index.js           # 包导出入口（"./authoring"）
-│  │  └─ dialects/          # 数据驱动的方言描述：deepseek.json / claude.json / gpt.json + index.js
+│  │  └─ dialects/          # 数据驱动的方言描述：deepseek / claude / gpt / gemini / kimi / qwen / grok / generic .json + index.js
 │  ├─ forge-governor/
 │  │  ├─ rules/danger.json  # 第一套真实规则：§3.5 危险动作规则库（数据驱动）
 │  │  ├─ arbitrate.js       # arbitrate(request, rules?) -> verdict
@@ -44,7 +46,7 @@ dsh-spinner/
 │  └─ forge-cli/
 │     └─ bin/
 │        ├─ forge-validate.js   # P0：静态校验
-│        ├─ forge-compile.js    # P1：IR → 三方言 prompt 产物
+│        ├─ forge-compile.js    # P1/P3b：IR → 方言 prompt 产物（8 内置 + --custom-dialects）
 │        └─ forge-project.js    # P1：IR → 表单 JSON / 文本 DAG / Mermaid（只读）
 ├─ fixtures/                # 4 个合法样例 + 13 个非法样例（每个阻断级错误码至少一个）
 ├─ templates/               # P1：三个启动模板 IR（coarse 层，含 intent / contractTests）
@@ -55,16 +57,18 @@ dsh-spinner/
 │  ├─ P1-decisions.md       # P1 决策记录（Q1–Q7 按默认）+ 新增字段形状
 │  ├─ P1.5-DSH-wrapper.md   # P1.5：DSH 薄封装设计 / 安装 / 验证记录
 │  ├─ P2-runtime.md         # P2：runtime 契约、调度语义、适配器、限制
-│  └─ P3-align-adapters.md  # P3a：join 输出映射语法、tool/http 适配器契约
-├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin；P2：p2.*；P3a：p3.*）
+│  ├─ P3-align-adapters.md  # P3a：join 输出映射语法、tool/http 适配器契约
+│  └─ P3b-dialects.md       # P3b：八个内置方言、自定义方言格式与加载规则
+├─ test/                    # node:test 单元测试（P0：validate / governor / cli；P1：p1.*；P1.5：dsh-plugin；P2：p2.*；P3a：p3.mapping / p3.adapters；P3b：p3b.*）
 ├─ README.md
 ├─ P0-completion-report.md
 ├─ P1-completion-report.md
 ├─ P2-completion-report.md
-└─ P3a-completion-report.md
+├─ P3a-completion-report.md
+└─ P3b-completion-report.md
 ```
 
-**仍未包含**：其余 5 种方言与 17 个模板、自定义方言加载器、org 层、`bounds.retries` 重试策略、`contractTests` 的真实模型重跑、UI / 画布 / 设置页、评测 / 漂移 / 市场。P2/P3a 的 runtime 只做图调度、状态机与适配器层：不调用模型、不起子进程（真正执行交给注入的适配器；tool 执行器 / fetch 由宿主提供）；DSH 薄封装仍只有三个只读工具（不含 systemPrompt 注入、UI 面板、自动调度）。
+**仍未包含**：其余 17 个模板、org 层、`bounds.retries` 重试策略、`contractTests` 的真实模型重跑、UI / 画布 / 设置页、评测 / 漂移 / 市场。P2/P3a 的 runtime 只做图调度、状态机与适配器层：不调用模型、不起子进程（真正执行交给注入的适配器；tool 执行器 / fetch 由宿主提供）；DSH 薄封装仍只有三个只读工具（不含 systemPrompt 注入、UI 面板、自动调度）。
 
 ---
 
@@ -348,9 +352,9 @@ console.log(explain(verdict));
 
 ## 9. 当前状态
 
-- 版本 `0.5.0`（P0 + P1 + P1.5 + P2 runtime + P3a）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
-- 测试：254 个用例（P0 145 + P1 57 + P1.5 10 + P2 22 + P3a 20）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（253 通过）。
-- P0 见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11；P2 见 `P2-completion-report.md`、`docs/P2-runtime.md`、§12；P3a 见 `P3a-completion-report.md`、`docs/P3-align-adapters.md`、§13。
+- 版本 `0.6.0`（P0 + P1 + P1.5 + P2 runtime + P3a + P3b）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
+- 测试：263 个用例（P0 145 + P1 57 + P1.5 10 + P2 22 + P3a 20 + P3b 9）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（262 通过）。
+- P0 见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11；P2 见 `P2-completion-report.md`、`docs/P2-runtime.md`、§12；P3a 见 `P3a-completion-report.md`、`docs/P3-align-adapters.md`、§13；P3b 见 `P3b-completion-report.md`、`docs/P3b-dialects.md`、§14。
 
 ---
 
@@ -408,18 +412,23 @@ const text = projectTextDag(ir);                                                
 
 - `contractCore(ir) = { contract: ir.contract 去掉 contractTests（其余全量，含 failure / minTests 等）, boundaries: 节点按 id 升序，各取边界字段 }`。边界字段：`id kind impl schema bounds isolation onError errorPort defaultOutput isOutput question requiredParams resumeSchema maxAsks join strategy outputMapping cases elsePort fanout over as concurrency maxItems contextScope memoryScope`。**不含** `label`、`node.intent`、方言相关键、`meta`、`contractTests`、`inputMapping`。`outputMapping` 自 P3a 起纳入边界（改 join 输出映射 = 改契约；三个模板哈希因此更新，见 §10.6）。
 - `canonicalJson`：对象键排序、无空白、字符串 NFC、`-0 → 0`、数组保序、`undefined` 字段省略；NaN/Infinity/BigInt/函数/非纯对象抛 `TypeError`。
-- `contractHash = "sha256:" + sha256(canonicalJson(contractCore))`。**五种**黄金哈希固定（在 `test/p1.contract.test.js` 与 `test/p1.templates.test.js` 断言）；三方言产物的 `contractHash` / `contractSnapshot` / `canonicalContract` 逐字节一致。
+- `contractHash = "sha256:" + sha256(canonicalJson(contractCore))`。**五种**黄金哈希固定（在 `test/p1.contract.test.js` 与 `test/p1.templates.test.js` 断言）；全部方言产物（P3b 后 8 个内置 + 自定义）的 `contractHash` / `contractSnapshot` / `canonicalContract` 逐字节一致。
 - `verifyContractHash(artifact)` 用产物自身的 `contractSnapshot` 重算并比对 `contractHash`；篡改哈希、篡改快照、缺快照 → `FORGE_E_CONTRACT_HASH_MISMATCH`。
 
-### 10.4 三方言（数据驱动）
+### 10.4 方言（数据驱动；P1 三方言 → P3b 八内置 + 自定义加载）
 
-`packages/forge-authoring/dialects/{deepseek,claude,gpt}.json`：每个文件声明 `id / label / targetModelFamily / description / style{tone,languagePolicy,reasoningPolicy,outputFormat,roles} / blocks{contractOpen,contractClose,nodeOpen,nodeClose,promptOpen,promptClose} / contractTitle / taskTitle / outputContractTitle / intentTitles{goal,context,constraints,acceptance,prohibitions} / rules[] / outputContract[]`。渲染器只按这些数据拼装，没有 `if dialect === …` 分支：
+`packages/forge-authoring/dialects/{deepseek,claude,gpt,gemini,kimi,qwen,grok,generic}.json`：每个文件声明 `id / label / targetModelFamily / description / style{tone,languagePolicy,reasoningPolicy,outputFormat,roles} / blocks{contractOpen,contractClose,nodeOpen,nodeClose,promptOpen,promptClose} / contractTitle / taskTitle / outputContractTitle / intentTitles{goal,context,constraints,acceptance,prohibitions} / rules[] / outputContract[]`。渲染器只按这些数据拼装，没有 `if dialect === …` 分支：
 
 - **deepseek**：Markdown 分区 + `<!-- dsh-spinner:contract:begin/end -->` 契约块 + `### 节点 {{title}}`。
 - **claude**：XML 风格 `<contract>…</contract>`、`<node id="{{id}}"><title>{{title}}</title>`、`<instructions>`。
 - **gpt**：分层 Markdown + `<!-- CONTRACT:BEGIN/END -->` + `## Node: {{title}} ({{id}})` + 输出自检清单。
+- **gemini**：先声明思考层级（浅 / 中 / 深）+ 正面要求与简短示例 + `<!-- GEMINI:CONTRACT:BEGIN/END -->`。
+- **kimi**：长文四要素（任务 / 材料 / 约束 / 输出）+ 章节锚点 + `==== CONTRACT BEGIN/END ====`。
+- **qwen**：五段式（背景 / 任务 / 步骤 / 输出 / 校验）+ ASCII 分隔线 `========== 契约开始/结束 ==========`，层级不超过两级。
+- **grok**：首段先声明模式（分析 / 创作 / 裁决）+ `----- CONTRACT BEGIN/END -----`。
+- **generic**：OpenAI 兼容兜底：最小结构 + 显式输出要求 + `[CONTRACT BEGIN/END]`。
 
-三种方言的契约块内都是 `canonicalContract` 原文；编译器从渲染结果中重新抽取契约块并核对 `contractHash`，不一致 → `FORGE_E_COMPILE_CONTRACT_MISMATCH`。默认只加载这 3 个内置方言；未知方言 → `FORGE_E_COMPILE_DIALECT_UNKNOWN`；描述不合法 → `FORGE_E_DIALECT_INVALID`（`validateDialectDescriptor`）。`compile(ir, id, { dialects })` 可注入方言表（测试与未来扩展用），P1 不提供自定义方言目录加载。
+八种方言的契约块内都是 `canonicalContract` 原文；编译器从渲染结果中重新抽取契约块并核对 `contractHash`，不一致 → `FORGE_E_COMPILE_CONTRACT_MISMATCH`。默认加载内置 8 方言；未知方言 → `FORGE_E_COMPILE_DIALECT_UNKNOWN`；描述不合法 → `FORGE_E_DIALECT_INVALID`（`validateDialectDescriptor`）。`compile(ir, id, { dialects })` 可注入方言表；自定义方言通过 **§14 的 `loadCustomDialects` / `loadAllDialects`** 从 `<DSH_HOME 或 ~/.dsh>/forge/dialects/*.json` 加载（字段完整 + 契约一致性两项检查）。
 
 ### 10.5 净化 / 污染扫描 / 否定式指令上限
 
@@ -453,7 +462,7 @@ const text = projectTextDag(ir);                                                
 | `FORGE_E_TEMPLATE_GATE` | `validateTemplate` | 模板门禁未通过（见 10.6） |
 | `FORGE_E_COMPILE_DIALECT_UNKNOWN` | `compile` | 方言不在注册表 / 未指定 |
 | `FORGE_E_COMPILE_UNRESOLVED_PLACEHOLDER` | `compile` | 渲染结果残留 `{{…}}` |
-| `FORGE_E_COMPILE_BUDGET_EXCEEDED` | `compile` | 单节点 / 整份 / 三方言合计 token 估算超预算 |
+| `FORGE_E_COMPILE_BUDGET_EXCEEDED` | `compile` | 单节点 / 整份 / 全部方言合计 token 估算超预算 |
 | `FORGE_E_COMPILE_CONTRACT_MISMATCH` | `compile` | 从产物抽出的契约块与 canonical 文本或哈希不一致 |
 | `FORGE_E_COMPILE_NEGATIVE_LIMIT` | `compile`（strict） | 否定式指令超过上限 |
 | `FORGE_E_COMPILE_EMPTY_INTENT` | `compile` | 净化后 intent.goal 为空 |
@@ -464,7 +473,7 @@ P0 的 22 个码不变；`validateIR` 的码由 P0 测试负责覆盖，`produce
 
 ### 10.8 P1 明确不做
 
-DSH 宿主薄封装（按 Q7 放 P1 之后）、真实 runtime / 适配器 / UI 面板、其余 5 方言（qwen / kimi / glm / doubao / minimax）、其余 17 模板与 reserved 模板入库、自定义方言加载器、模板 `contractTests` 的真实重跑（需 runtime）、token 偏差实测（P2）。
+DSH 宿主薄封装（按 Q7 放 P1 之后）、真实 runtime / 适配器 / UI 面板、其余 5 方言、其余 17 模板与 reserved 模板入库、自定义方言加载器、模板 `contractTests` 的真实重跑（需 runtime）、token 偏差实测（P2）。**（注：其余 5 方言与自定义方言加载器已由 P3b 交付，见 §14；其余 17 模板 / UI / contractTests 真跑 / token 实测仍未做。）**
 
 ---
 
@@ -482,7 +491,7 @@ DSH 宿主薄封装（按 Q7 放 P1 之后）、真实 runtime / 适配器 / UI 
 | 工具 | 作用 | 参数 | 返回 |
 |---|---|---|---|
 | `spinner_validate` | `validateIR`；`gate=true` 时改用 `validateTemplate` | 来源三选一：`ir` / `file` / `template`；`gate`；`strict`（仅非 gate） | `{ok, gate, source, errors[], warnings[], contractHash?, irDigest?}` |
-| `spinner_compile` | 编译为三方言 prompt 产物（净化 → 契约 → 方言渲染 → 校验 → seal） | 来源三选一 + `dialect`（省略 = 全部三个；或 deepseek / claude / gpt）、`gate`（先过模板门禁）、`strict`、`now`（可选 ISO，复现 generatedAt） | `{ok, source, contractHash, errors[], warnings[], artifacts[]}`（artifact 结构见 §10.2） |
+| `spinner_compile` | 编译为方言 prompt 产物（净化 → 契约 → 方言渲染 → 校验 → seal） | 来源三选一 + `dialect`（省略 = 全部内置 8 个；或 deepseek / claude / gpt / gemini / kimi / qwen / grok / generic）、`gate`（先过模板门禁）、`strict`、`now`（可选 ISO，复现 generatedAt） | `{ok, source, contractHash, errors[], warnings[], artifacts[]}`（artifact 结构见 §10.2） |
 | `spinner_project` | 只读投影 | 来源三选一 + `format`（`form` 默认 / `dag` / `mermaid`） | `{ok, format, source, warnings[], form?}` 或 `{..., text?}`；失败 `{ok:false, errors[]}` |
 
 **来源三选一**：`ir` = 内联 IR 对象或 IR JSON 字符串；`file` = IR JSON 路径（绝对路径；相对路径依次在 当前工作目录、`config.root`、`context.cwd` / `workspaceDir` / `workspace` / `session.cwd` 下解析）；`template` = 内置 starter 名 `feature-slice | repair-review-merge | research-brief`（也接受 `tpl.` 前缀）。同时给多个来源或一个都不给 → `SPINNER_E_INPUT`。
@@ -653,4 +662,60 @@ const http = createHttpAdapter({ fetchImpl: fetch, defaultHeaders: { ... }, thro
 
 ### 13.4 测试
 
-`test/p3.mapping.test.js`（6）、`test/p3.adapters.test.js`（14），共 20 项；全套 254 项（253 通过 + 1 沙箱跳过）。
+`test/p3.mapping.test.js`（6）、`test/p3.adapters.test.js`（14），共 20 项（P3a 当时全套 254；P3b 后全套 263）。
+
+---
+
+## 14. P3b：八个内置方言 + 自定义方言加载器（v0.6.0）
+
+补齐主规范 §5.2 的另外五个内置方言并实现自定义方言加载。设计见 `docs/P3b-dialects.md`，验收见 `P3b-completion-report.md`。
+
+### 14.1 五个新内置方言
+
+| 方言 | 主要特质 | 外壳要点 |
+|---|---|---|
+| `gemini` | 思考层级可调；正面要求 + 简短示例 | 规则先声明思考层级（浅 / 中 / 深）；Markdown 分节；`<!-- GEMINI:CONTRACT:BEGIN/END -->` |
+| `kimi` | 长文友好 | 四要素（任务 / 材料 / 约束 / 输出）+ 章节锚点；`==== CONTRACT BEGIN/END ====`；`---- [节点] 标题 ----` |
+| `qwen` | 分节偏好 | 五段式（背景 / 任务 / 步骤 / 输出 / 校验）+ ASCII 分隔线；`【节点：标题】`；层级不超过两级 |
+| `grok` | 敏感于模式声明 | 开头先声明且只使用一种模式（分析 / 创作 / 裁决），再执行任务；`----- CONTRACT BEGIN/END -----` |
+| `generic` | OpenAI 兼容兜底 | 最小结构 + 显式输出要求；英文骨架 `## Contract / ## Task / ## Output Requirements`；`[CONTRACT BEGIN/END]` |
+
+`BUILTIN_DIALECT_IDS = ["deepseek","claude","gpt","gemini","kimi","qwen","grok","generic"]`；`compileAll(ir)` 默认按此顺序产出 8 份产物；三模板在 strict 下 8 方言全部通过且 `contractHash` / `contractSnapshot` / `canonicalContract` 逐字节一致。`dsh-spinner/runtime` 无改动（方言与 runtime 独立）；DSH 工具 `spinner_compile` 的 `dialect` 枚举自动扩展到 8 个。
+
+### 14.2 自定义方言加载（`packages/forge-authoring/dialect-loader.js`）
+
+```js
+import { loadCustomDialects, loadAllDialects, verifyDialectContract, explainDialectErrors, defaultCustomDialectDir } from "dsh-spinner/authoring/dialect-loader";
+// 或从 dsh-spinner/authoring 导入
+
+const custom = loadCustomDialects();                 // 默认目录：<DSH_HOME 或 ~/.dsh>/forge/dialects
+const custom2 = loadCustomDialects({ dir: "D:/my-dialects", probeIr }); // 可指定目录 / 探针 IR
+const all = loadAllDialects({ dir: "D:/my-dialects" });   // 8 内置 + 合格自定义，合并成 dialects 表
+compileAll(ir, { dialects: all.dialects });           // 内置按固定顺序在前，自定义按 id 排序在后
+```
+
+- **目录**：`defaultCustomDialectDir()` = `path.join(DSH_HOME || ~/.dsh, "forge", "dialects")`。目录不存在 → `{ok:true, dialects:{}, errors:[], fileCount:0}`（不是错误）；只读 `*.json`，不加载任何代码、不执行脚本。
+- **文件名/id**：`<id>.json`，id 必须匹配 `[a-z][a-z0-9_-]*` 且与文件内 `id` 一致；**不得与 8 个内置方言重名**（冲突 → 拒绝，内置不被覆盖）。
+- **检查 ① 字段完整**：与内置相同的 `validateDialectDescriptor`（id / label / targetModelFamily / style / blocks 的 contractOpen-ContractClose 与 nodeOpen、标题、intentTitles、rules、outputContract 等）。错误码 `FORGE_E_DIALECT_INVALID`，消息点名缺的字段。
+- **检查 ② 契约一致性**：`verifyDialectContract(dialect)` 用包内 `probe-ir.json`（带一个 intent 节点的最小合法 IR）编译该方言，要求 `artifact.contractHash` 与 `contractSnapshot` 和内置基准完全相等；无法渲染（占位符残留 / 契约块抽取失败）或哈希/快照不一致 → 拒绝，错误消息 `契约一致性检查失败：…`。因此自定义方言只能改「外壳」（标题、分隔标记、语言风格、规则文本），不能改契约。
+- **失败即拒绝**：不合格的方言不进 `dialects`；`ok=false`，`errors[]` 全部为 `FORGE_E_DIALECT_INVALID`（带 path）；`explainDialectErrors(errors)` 输出中文清单说明每个文件缺什么/为什么被拒。合格的同目录其它方言仍可加载。
+- **`loadAllDialects({ dir?, builtinDir?, probeIr? })`** → `{ok, dialects, builtin, custom, builtinIds, customIds, errors, customDir}`；`ok=false` 时 `errors` 非空，调用方应停止编译（CLI 即如此）。
+
+### 14.3 CLI：`forge-compile` 自定义方言
+
+```powershell
+# 内置 8 方言（默认）
+node packages/forge-cli/bin/forge-compile.js --ir templates/feature-slice.json --json
+# 额外加载自定义方言目录：默认全量 = 8 内置 + 自定义
+node packages/forge-cli/bin/forge-compile.js --ir templates/feature-slice.json --custom-dialects --json
+# 指定目录（隐含 --custom-dialects）+ 单方言
+node packages/forge-cli/bin/forge-compile.js --ir templates/feature-slice.json --dialects-dir D:\my-dialects --dialect team-x
+```
+
+- 不加 `--custom-dialects` / `--dialects-dir` 时完全不扫描自定义目录。
+- 任一自定义方言不合格：退出码 1，stderr/`--json` 的 `errors` 给出 `FORGE_E_DIALECT_INVALID` 与原因（`方言加载失败`），不产出任何 artifact。
+- `--out` 现在写出 8 + 自定义数量的 prompt 文件 + `manifest.json`（默认 9 个文件）。
+
+### 14.4 测试
+
+`test/p3b.dialects.test.js`（9）：八方言各自外壳与一致契约、`defaultCustomDialectDir` 遵循 `DSH_HOME`、缺目录/空目录、合法自定义方言单编/全编、字段缺失+坏 JSON+坏文件名解释、内置 id 冲突拒绝、契约一致性（残留占位）拒绝、探针 IR 合法性、CLI `--dialects-dir/--custom-dialects` 成功与失败路径。全套 263 项（262 通过 + 1 沙箱跳过）。同时把 P1/DSH 测试中「3 个方言」的旧断言更新为 8 个内置。

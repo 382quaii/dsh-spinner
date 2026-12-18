@@ -1,5 +1,5 @@
 // 契约核心、canonical JSON 与契约哈希（P1 · Q3）。
-// 三方言共享同一 IR：contractHash 只由 contractCore 决定，与方言 / intent / label / 渲染外壳无关。
+// 所有方言共享同一 IR：contractHash 只由 contractCore 决定，与方言 / intent / label / 渲染外壳无关。
 // 纯函数：无 IO、无网络、无模型、无随机、不读时钟。
 
 import { createHash } from "node:crypto";

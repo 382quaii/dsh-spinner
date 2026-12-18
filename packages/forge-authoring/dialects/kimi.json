@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "kimi",
+  "label": "Kimi",
+  "targetModelFamily": "kimi",
+  "description": "Kimi 系列：长文友好，四要素（任务 / 材料 / 约束 / 输出）+ 章节锚点。",
+  "style": {
+    "tone": "平实、清晰",
+    "languagePolicy": "与输入语言一致；中文输入时中文输出",
+    "reasoningPolicy": "长文先给出结论，再按章节锚点回引依据",
+    "outputFormat": "Markdown；以锚点标记分隔任务、材料、约束与输出",
+    "roles": ["system", "user"]
+  },
+  "blocks": {
+    "contractOpen": ["==== CONTRACT BEGIN ===="],
+    "contractClose": ["==== CONTRACT END ===="],
+    "nodeOpen": ["---- [节点] {{title}} ----"],
+    "nodeClose": [],
+    "promptOpen": ["---- [材料与约束] ----"],
+    "promptClose": ["---- [/材料与约束] ----"]
+  },
+  "contractTitle": "# 契约（全程有效）",
+  "taskTitle": "# 任务",
+  "outputContractTitle": "# 输出",
+  "intentTitles": {
+    "goal": "目标",
+    "context": "背景",
+    "constraints": "约束",
+    "acceptance": "验收标准",
+    "prohibitions": "禁止事项"
+  },
+  "rules": [
+    "按「任务 → 材料 → 约束 → 输出」四要素阅读本提示。",
+    "长文材料按章节锚点定位；回答先给结论，再给对应锚点的依据。",
+    "缺少信息时写明缺口。"
+  ],
+  "outputContract": [
+    "按当前节点的验收标准逐条自检。",
+    "输出语言与输入一致。",
+    "长输出用锚点小节分段，每节先结论后依据。"
+  ]
+}

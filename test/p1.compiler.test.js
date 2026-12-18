@@ -1,4 +1,4 @@
-// P1 · 编译器：净化 → 契约注入 → 三方言渲染 → 校验 → seal。
+// P1 · 编译器：净化 → 契约注入 → 方言渲染（P3b 后 8 个内置）→ 校验 → seal。
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -23,14 +23,14 @@ function withIntent(intent, mutate = () => {}) {
   return ir;
 }
 
-test("compileAll：同一模板编译出三种方言产物，contractHash / contractSnapshot / canonical 文本逐字节一致", () => {
+test("compileAll：同一模板编译出八种方言产物，contractHash / contractSnapshot / canonical 文本逐字节一致", () => {
   const ir = template("feature-slice");
   const res = compileAll(ir, { strict: true, now: NOW });
   assert.equal(res.ok, true, JSON.stringify(res.errors));
   assert.equal(res.errors.length, 0);
   assert.equal(res.warnings.length, 0);
-  assert.equal(res.artifacts.length, 3);
-  assert.deepEqual(res.artifacts.map((a) => a.dialect.id), ["deepseek", "claude", "gpt"]);
+  assert.equal(res.artifacts.length, 8);
+  assert.deepEqual(res.artifacts.map((a) => a.dialect.id), ["deepseek", "claude", "gpt", "gemini", "kimi", "qwen", "grok", "generic"]);
   const hash = contractHash(ir);
   assert.equal(res.contractHash, hash);
   const canon = canonicalJson(contractCore(ir));
@@ -58,7 +58,7 @@ test("compileAll：同一模板编译出三种方言产物，contractHash / cont
     }
   }
   const prompts = res.artifacts.map((a) => a.prompt);
-  assert.equal(new Set(prompts).size, 3, "三种方言的 prompt 必须不同（不是同一个模板复制三次）");
+  assert.equal(new Set(prompts).size, 8, "八种方言的 prompt 必须不同（不是同一个模板复制八次）");
   assert.notEqual(res.artifacts[0].promptDigest, res.artifacts[1].promptDigest);
 });
 
@@ -182,9 +182,9 @@ test("否定式指令上限：默认只警告，strict 升级为错误；契约 
   assert.deepEqual(okRes.warnings, []);
 });
 
-test("未知方言 / 非对象方言表 → FORGE_E_COMPILE_DIALECT_UNKNOWN；P1 不加载自定义方言", () => {
+test("未知方言 / 空方言表 → FORGE_E_COMPILE_DIALECT_UNKNOWN；默认只含内置目录的八个方言", () => {
   const ir = fixture("valid-minimal");
-  const res = compile(ir, "gemini", { now: NOW });
+  const res = compile(ir, "llama", { now: NOW });
   assert.equal(res.ok, false);
   assert.deepEqual(codes(res.errors), ["FORGE_E_COMPILE_DIALECT_UNKNOWN"]);
   assert.equal(res.errors[0].level, "error");
@@ -192,7 +192,7 @@ test("未知方言 / 非对象方言表 → FORGE_E_COMPILE_DIALECT_UNKNOWN；P1
   assert.deepEqual(codes(empty.errors), ["FORGE_E_COMPILE_DIALECT_UNKNOWN"]);
   const none = compile(ir, "", { now: NOW });
   assert.deepEqual(codes(none.errors), ["FORGE_E_COMPILE_DIALECT_UNKNOWN"]);
-  // 传入的方言表就是全部可用方言：只有自定义方言时 deepseek 也不可得
+  // 传入的方言表就是全部可用方言：只传入 claude 时 deepseek 也不可得
   const custom = compile(ir, "deepseek", { dialects: { claude: loadDialects().dialects.claude }, now: NOW });
   assert.deepEqual(codes(custom.errors), ["FORGE_E_COMPILE_DIALECT_UNKNOWN"]);
 });
@@ -221,7 +221,7 @@ test("契约块抽取自检失败 → FORGE_E_COMPILE_CONTRACT_MISMATCH（方言
   assert.equal(e.path, "prompt");
 });
 
-test("token 估算确定性 + 预算：单节点 / 整体超限 → FORGE_E_COMPILE_BUDGET_EXCEEDED；三种合计超限也拒绝", () => {
+test("token 估算确定性 + 预算：单节点 / 整体超限 → FORGE_E_COMPILE_BUDGET_EXCEEDED；全部方言合计超限也拒绝", () => {
   assert.equal(estimateTokens("中文ab"), 3);
   assert.equal(estimateTokens(""), 0);
   assert.equal(estimateTokens("abcd"), 1);
@@ -235,7 +235,7 @@ test("token 估算确定性 + 预算：单节点 / 整体超限 → FORGE_E_COMP
   assert.equal(all.ok, false);
   assert.ok(codes(all.errors).includes("FORGE_E_COMPILE_BUDGET_EXCEEDED"));
 
-  // 单方言每份都低于预算，但三份合计超过 → compileAll 在 artifacts 上报错；单方言仍可编译
+  // 单方言每份都低于预算，但八份合计超过 → compileAll 在 artifacts 上报错；单方言仍可编译
   const tight = fixture("valid-minimal");
   tight.contract.budget.tokens = 1000;
   const one = compile(tight, "deepseek", { now: NOW });

@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "id": "grok",
+  "label": "Grok",
+  "targetModelFamily": "grok",
+  "description": "Grok 系列：先声明模式（分析 / 创作 / 裁决），再执行任务；不混用模式。",
+  "style": {
+    "tone": "直接、鲜明",
+    "languagePolicy": "与输入语言一致；中文输入时中文输出",
+    "reasoningPolicy": "分析模式列依据；创作模式给结果；裁决模式给结论与理由；只使用一种模式",
+    "outputFormat": "Markdown；首行声明模式，其后分节",
+    "roles": ["system", "user"]
+  },
+  "blocks": {
+    "contractOpen": ["----- CONTRACT BEGIN -----"],
+    "contractClose": ["----- CONTRACT END -----"],
+    "nodeOpen": ["## {{title}}"],
+    "nodeClose": [],
+    "promptOpen": [],
+    "promptClose": []
+  },
+  "contractTitle": "## 契约",
+  "taskTitle": "## 模式声明（先做）\n\n先声明本次且仅本次使用的模式：分析（analysis）/ 创作（creation）/ 裁决（verdict）。\n\n## 任务",
+  "outputContractTitle": "## 输出",
+  "intentTitles": {
+    "goal": "目标",
+    "context": "背景",
+    "constraints": "约束",
+    "acceptance": "验收标准",
+    "prohibitions": "禁止事项"
+  },
+  "rules": [
+    "开头先声明本次使用且只使用一种模式：分析、创作或裁决。",
+    "按声明的模式完成当前节点任务。",
+    "信息不足时明确指出缺口。"
+  ],
+  "outputContract": [
+    "按当前节点验收标准逐条自检。",
+    "输出语言与输入一致。"
+  ]
+}

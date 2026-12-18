@@ -10,12 +10,16 @@ import { fileURLToPath } from "node:url";
 import { compile, compileAll } from "../../forge-authoring/compiler.js";
 import { verifyContractHash } from "../../forge-authoring/contract.js";
 import { validateTemplate } from "../../forge-authoring/validate-template.js";
+import { loadDialects } from "../../forge-authoring/dialects/index.js";
+import { defaultCustomDialectDir, loadCustomDialects } from "../../forge-authoring/dialect-loader.js";
 
 export const USAGE = [
   "用法: forge-compile --ir <file> [--dialect <id[,id]>] [--out <dir>] [--template] [--strict] [--json]",
   "",
   "  --ir <file>       要编译的 IR JSON 文件（也可以把路径直接写在第一个位置参数）",
-  "  --dialect <ids>   只编译指定方言（逗号分隔）；缺省编译全部内置方言 deepseek,claude,gpt",
+  "  --dialect <ids>   只编译指定方言（逗号分隔）；缺省编译全部已注册方言（内置 8 个：deepseek,claude,gpt,gemini,kimi,qwen,grok,generic）",
+  "  --custom-dialects 额外加载自定义方言目录（默认 <DSH_HOME 或 ~/.dsh>/forge/dialects）；不合格的方言拒绝加载",
+  "  --dialects-dir <dir>  自定义方言目录（隐含 --custom-dialects）",
   "  --out <dir>       把产物写成文件：<out>/<manifest.id>.<dialect>.prompt.md 与 <out>/manifest.json",
   "  --template        先跑模板门禁 validateTemplate；不通过则退出码 1",
   "  --strict          把否定式指令超限升级为错误（FORGE_E_COMPILE_NEGATIVE_LIMIT）",
@@ -26,7 +30,7 @@ export const USAGE = [
 ].join("\n");
 
 export function parseArgs(argv) {
-  const opts = { ir: null, dialects: [], out: null, template: false, strict: false, json: false, help: false };
+  const opts = { ir: null, dialects: [], out: null, template: false, strict: false, json: false, help: false, custom: false, dialectsDir: null };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const need = () => {
@@ -38,6 +42,11 @@ export function parseArgs(argv) {
     if (arg === "--ir") opts.ir = need();
     else if (arg === "--dialect") opts.dialects.push(...need().split(",").map((s) => s.trim()).filter(Boolean));
     else if (arg === "--out") opts.out = need();
+    else if (arg === "--custom-dialects") opts.custom = true;
+    else if (arg === "--dialects-dir") {
+      opts.dialectsDir = need();
+      opts.custom = true;
+    }
     else if (arg === "--template") opts.template = true;
     else if (arg === "--strict") opts.strict = true;
     else if (arg === "--json") opts.json = true;
@@ -93,6 +102,22 @@ export function runCli(argv, io = defaultIo) {
   const errors = [];
   const warnings = [];
   try {
+    // 自定义方言（P3b）：只有显式要求才加载；任何不合格的自定义方言都被拒绝并导致本次编译失败
+    let registry;
+    if (opts.custom) {
+      const builtin = loadDialects();
+      const custom = loadCustomDialects({ dir: opts.dialectsDir ?? defaultCustomDialectDir() });
+      const loadErrors = [...builtin.errors, ...custom.errors];
+      if (loadErrors.length > 0) {
+        if (opts.json) out(`${JSON.stringify({ ok: false, errors: loadErrors, warnings: [], artifacts: [] }, null, 2)}\n`);
+        else {
+          err(`✘ 方言加载失败：${loadErrors.length} 个错误\n`);
+          for (const d of loadErrors) err(`${fmt(d)}\n`);
+        }
+        return 1;
+      }
+      registry = { ...builtin.dialects, ...custom.dialects };
+    }
     // 模板门禁（可选）
     if (opts.template) {
       const t = validateTemplate(ir);
@@ -111,7 +136,7 @@ export function runCli(argv, io = defaultIo) {
     let commonHash = null;
     if (opts.dialects.length > 0) {
       for (const id of opts.dialects) {
-        const res = compile(ir, id, { strict: opts.strict });
+        const res = compile(ir, id, { strict: opts.strict, ...(registry ? { dialects: registry } : {}) });
         errors.push(...res.errors);
         warnings.push(...res.warnings);
         if (res.ok) {
@@ -120,7 +145,7 @@ export function runCli(argv, io = defaultIo) {
         }
       }
     } else {
-      const res = compileAll(ir, { strict: opts.strict });
+      const res = compileAll(ir, { strict: opts.strict, ...(registry ? { dialects: registry } : {}) });
       errors.push(...res.errors);
       warnings.push(...res.warnings);
       artifacts.push(...res.artifacts);

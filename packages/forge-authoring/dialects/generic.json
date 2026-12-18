@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "id": "generic",
+  "label": "Generic",
+  "targetModelFamily": "generic",
+  "description": "通用 OpenAI 兼容兜底：最小结构 + 显式输出要求；不依赖任何供应商特性。",
+  "style": {
+    "tone": "中性、简洁",
+    "languagePolicy": "与输入语言一致；中文输入时中文输出",
+    "reasoningPolicy": "只给结论与必要依据，不展开内部思维草稿",
+    "outputFormat": "Markdown：标题 + 列表；输出显式对应节点 schema",
+    "roles": ["system", "user"]
+  },
+  "blocks": {
+    "contractOpen": ["[CONTRACT BEGIN]"],
+    "contractClose": ["[CONTRACT END]"],
+    "nodeOpen": ["## {{title}}"],
+    "nodeClose": [],
+    "promptOpen": [],
+    "promptClose": []
+  },
+  "contractTitle": "## Contract",
+  "taskTitle": "## Task",
+  "outputContractTitle": "## Output Requirements",
+  "intentTitles": {
+    "goal": "Goal",
+    "context": "Context",
+    "constraints": "Constraints",
+    "acceptance": "Acceptance Criteria",
+    "prohibitions": "Prohibitions"
+  },
+  "rules": [
+    "Follow the contract and node instructions.",
+    "State missing information explicitly.",
+    "Match the node output schema."
+  ],
+  "outputContract": [
+    "Check each acceptance criterion before returning the final result.",
+    "Respond in the input language."
+  ]
+}

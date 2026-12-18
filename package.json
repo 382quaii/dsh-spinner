@@ -1,7 +1,7 @@
 {
   "name": "dsh-spinner",
-  "version": "0.5.0",
-  "description": "dsh-spinner：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 三方言编译器 / 投影 / 启动模板 + DSH Host 薄封装 + P2/P3a forge-runtime（调度器 / runState / auto-wire / subagent、human_gate、tool、http 适配器 / 单环 / join outputMapping）",
+  "version": "0.6.0",
+  "description": "dsh-spinner：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 八方言编译器（3 + 5 新）与自定义方言加载 / 投影 / 启动模板 + DSH Host 薄封装 + P2/P3a forge-runtime（调度器 / runState / auto-wire / subagent、human_gate、tool、http 适配器 / 单环 / join outputMapping）",
   "repository": {
     "type": "git",
     "url": "https://github.com/382quaii/dsh-spinner.git"
@@ -28,6 +28,7 @@
     "./authoring/dialects": "./packages/forge-authoring/dialects/index.js",
     "./authoring/sanitize": "./packages/forge-authoring/sanitize.js",
     "./authoring/lint": "./packages/forge-authoring/lint.js",
+    "./authoring/dialect-loader": "./packages/forge-authoring/dialect-loader.js",
     "./runtime": "./packages/forge-runtime/index.js",
     "./runtime/scheduler": "./packages/forge-runtime/scheduler.js",
     "./runtime/runtime": "./packages/forge-runtime/runtime.js",
@@ -53,7 +54,8 @@
     "P0-completion-report.md",
     "P1-completion-report.md",
     "P2-completion-report.md",
-    "P3a-completion-report.md"
+    "P3a-completion-report.md",
+    "P3b-completion-report.md"
   ],
   "dsh": {
     "bundle": {

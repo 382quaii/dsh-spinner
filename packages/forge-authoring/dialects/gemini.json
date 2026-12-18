@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "gemini",
+  "label": "Gemini",
+  "targetModelFamily": "gemini",
+  "description": "Gemini 系列：先声明思考层级，再按契约与任务分节作答；以正面要求与简短示例为主。",
+  "style": {
+    "tone": "清楚、积极、直接",
+    "languagePolicy": "与输入语言一致；中文输入时中文输出",
+    "reasoningPolicy": "先判断所需思考层级（浅 / 中 / 深）并在开头声明，再给出结论与必要依据；不展开内部逐字草稿",
+    "outputFormat": "Markdown 分节；用简短正面示例说明期望的输出形状",
+    "roles": ["user", "model"]
+  },
+  "blocks": {
+    "contractOpen": ["<!-- GEMINI:CONTRACT:BEGIN -->"],
+    "contractClose": ["<!-- GEMINI:CONTRACT:END -->"],
+    "nodeOpen": ["### 节点 {{title}}"],
+    "nodeClose": [],
+    "promptOpen": [],
+    "promptClose": []
+  },
+  "contractTitle": "## 契约（唯一事实来源）",
+  "taskTitle": "## 任务",
+  "outputContractTitle": "## 输出要求与示例",
+  "intentTitles": {
+    "goal": "目标",
+    "context": "背景",
+    "constraints": "约束",
+    "acceptance": "验收标准",
+    "prohibitions": "禁止事项"
+  },
+  "rules": [
+    "先声明本次思考层级：浅（直接作答）/ 中（简要比较）/ 深（分步核对），再开始任务。",
+    "严格依据契约与节点信息作答，先给结论再给必要依据。",
+    "缺少信息时明确写出缺口，不做猜测。"
+  ],
+  "outputContract": [
+    "按当前节点的验收标准逐条自检后再给出最终结果。",
+    "输出语言与输入一致。",
+    "可附一行简短示例说明期望的输出形状。"
+  ]
+}

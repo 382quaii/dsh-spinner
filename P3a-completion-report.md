@@ -2,6 +2,7 @@
 
 - **日期**：2026-12-18
 - **版本**：`0.5.0`（P0 + P1 + P1.5 + P2 + P3a）
+- **后续**：P3b（`0.6.0`）已补齐其余 5 个内置方言（gemini / kimi / qwen / grok / generic）与自定义方言加载器，见 `P3b-completion-report.md`；本文 §6 的笔误名单（glm / doubao / minimax）已更正。
 - **仓库**：`382quaii/dsh-spinner`；本地 `D:\86135\Documents\dsh\workspace\dsh-spinner`
 - **用户指定范围**：① 对齐 join 输出映射；② 完整 tool / http 适配器。**其余仍未做**：其余 5 方言、自定义方言加载、org 层、重试策略、真实模型 contractTests / token 实测、UI。
 
@@ -75,4 +76,4 @@
 
 ## 6. 下一步
 
-- 可选后续按主规范 P2 剩余项：其余 5 方言（qwen / kimi / glm / doubao / minimax）+ 自定义方言加载器；org 层（flat / phased / pair）；`bounds.retries` / `activeMs`；`contractTests` 真实重跑 + `FORGE_E_SELF_CERT_FAILED`；token 偏差实测；把 runtime 控制与适配器接到 DSH 工具/UI（需危险动作确认）。
+- 可选后续按主规范 P2 剩余项：其余 5 方言（gemini / kimi / qwen / grok / generic）+ 自定义方言加载器（**已由 P3b 交付**）；org 层（flat / phased / pair）；`bounds.retries` / `activeMs`；`contractTests` 真实重跑 + `FORGE_E_SELF_CERT_FAILED`；token 偏差实测；把 runtime 控制与适配器接到 DSH 工具/UI（需危险动作确认）。

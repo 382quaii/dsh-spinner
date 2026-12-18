@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "id": "qwen",
+  "label": "Qwen",
+  "targetModelFamily": "qwen",
+  "description": "通义千问系列：分节偏好，五段式（背景 / 任务 / 步骤 / 输出 / 校验）+ ASCII 分隔线。",
+  "style": {
+    "tone": "条理清晰、简洁",
+    "languagePolicy": "与输入语言一致；中文输入时中文输出",
+    "reasoningPolicy": "按步骤推进，每步只做一件事",
+    "outputFormat": "Markdown 分节，层级不超过两级，用 ASCII 分隔线",
+    "roles": ["system", "user"]
+  },
+  "blocks": {
+    "contractOpen": ["========== 契约开始 =========="],
+    "contractClose": ["========== 契约结束 =========="],
+    "nodeOpen": ["【节点：{{title}}】"],
+    "nodeClose": [],
+    "promptOpen": [],
+    "promptClose": []
+  },
+  "contractTitle": "# 【背景与契约】",
+  "taskTitle": "# 【任务与步骤】",
+  "outputContractTitle": "# 【输出与校验】",
+  "intentTitles": {
+    "goal": "目标",
+    "context": "背景",
+    "constraints": "约束",
+    "acceptance": "验收标准",
+    "prohibitions": "禁止事项"
+  },
+  "rules": [
+    "按「背景 → 任务 → 步骤 → 输出 → 校验」顺序阅读并执行。",
+    "每完成一步再进入下一步；小节层级不超过两级。",
+    "信息不足时写明缺口。"
+  ],
+  "outputContract": [
+    "先给出输出，再列出逐条校验清单（对应验收标准）。",
+    "输出语言与输入一致。"
+  ]
+}

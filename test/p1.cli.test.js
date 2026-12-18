@@ -43,7 +43,7 @@ test("forge-compile --json（全部内置方言）：三份产物同 contractHas
   assert.equal(data.ok, true);
   assert.deepEqual(data.warnings, []);
   assert.match(data.contractHash, /^sha256:[0-9a-f]{64}$/);
-  assert.deepEqual(data.artifacts.map((a) => a.dialect.id), ["deepseek", "claude", "gpt"]);
+  assert.deepEqual(data.artifacts.map((a) => a.dialect.id), ["deepseek", "claude", "gpt", "gemini", "kimi", "qwen", "grok", "generic"]);
   for (const a of data.artifacts) {
     assert.equal(a.contractHash, data.contractHash);
     assert.equal(verifyContractHash(a).ok, true);
@@ -78,27 +78,27 @@ test("forge-compile 人类可读输出：摘要 + contractHash + token 估算；
   assert.equal(JSON.parse(viaPositional.stdout).ok, true);
 });
 
-test("forge-compile --out：写出 3 个方言 prompt 与 manifest.json，内容与摘要可复算", () => {
+test("forge-compile --out：写出 8 个方言 prompt 与 manifest.json，内容与摘要可复算", () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-spinner-out-"));
   try {
     const r = compileRun(["--ir", templateRel("feature-slice"), "--out", outDir]);
     assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, /已写出 4 个文件/);
+    assert.match(r.stdout, /已写出 9 个文件/);
     const manifest = JSON.parse(fs.readFileSync(path.join(outDir, "manifest.json"), "utf8"));
     assert.equal(manifest.kind, "dsh-spinner-compiled-bundle");
     assert.equal(manifest.manifest.id, "tpl.feature-slice");
     assert.match(manifest.contractHash, /^sha256:[0-9a-f]{64}$/);
-    assert.equal(manifest.artifacts.length, 3);
+    assert.equal(manifest.artifacts.length, 8);
     for (const a of manifest.artifacts) {
       const file = path.join(outDir, a.file);
       assert.equal(fs.existsSync(file), true, a.file);
       const content = fs.readFileSync(file, "utf8");
       const digest = `sha256:${createHash("sha256").update(content, "utf8").digest("hex")}`;
       assert.equal(digest, a.promptDigest, `${a.file} 摘要可复算`);
-      assert.ok(content.includes("<!--") || content.includes("<contract>"));
+      assert.ok(content.includes('"contract"') || content.includes("契约"), `${a.file} 应内嵌契约正文`);
       assert.ok(content.length > 500);
     }
-    assert.equal(new Set(manifest.artifacts.map((a) => a.file)).size, 3);
+    assert.equal(new Set(manifest.artifacts.map((a) => a.file)).size, 8);
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
@@ -123,7 +123,7 @@ test("forge-compile 失败路径：非法 IR / 模板门禁 / 未知方言 → �
   assert.equal(gateJson.code, 1);
   assert.ok(JSON.parse(gateJson.stdout).errors.some((e) => e.code === "FORGE_E_TEMPLATE_GATE"));
 
-  const unknown = compileRun(["--ir", fixtureRel("valid-minimal"), "--dialect", "gemini"]);
+  const unknown = compileRun(["--ir", fixtureRel("valid-minimal"), "--dialect", "llama"]);
   assert.equal(unknown.code, 1);
   assert.ok(unknown.stderr.includes("[FORGE_E_COMPILE_DIALECT_UNKNOWN]"));
 });

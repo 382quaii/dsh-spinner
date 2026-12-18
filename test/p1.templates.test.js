@@ -55,21 +55,21 @@ for (const name of TEMPLATES) {
     assert.ok(ir.nodes.some((n) => n.intent));
   });
 
-  test(`模板 ${name}：三方言 compileAll(strict) 通过，哈希与黄金值一致，三份产物自洽`, () => {
+  test(`模板 ${name}：八方言 compileAll(strict) 通过，哈希与黄金值一致，八份产物自洽`, () => {
     const ir = template(name);
     const res = compileAll(ir, { strict: true, now: NOW });
     assert.equal(res.ok, true, JSON.stringify(res.errors));
     assert.deepEqual(res.warnings, []);
     assert.equal(res.contractHash, GOLDEN[name]);
     assert.equal(contractHash(ir), GOLDEN[name]);
-    assert.deepEqual(res.artifacts.map((a) => a.dialect.id), ["deepseek", "claude", "gpt"]);
+    assert.deepEqual(res.artifacts.map((a) => a.dialect.id), ["deepseek", "claude", "gpt", "gemini", "kimi", "qwen", "grok", "generic"]);
     for (const a of res.artifacts) {
       assert.equal(a.contractHash, GOLDEN[name]);
       assert.equal(verifyContractHash(a).ok, true);
       assert.ok(a.tokenEstimate <= ir.contract.budget.tokens);
       assert.ok(a.prompt.includes(canonicalJson(contractCore(ir))));
     }
-    assert.equal(new Set(res.artifacts.map((a) => a.promptDigest)).size, 3);
+    assert.equal(new Set(res.artifacts.map((a) => a.promptDigest)).size, 8);
   });
 }
 

@@ -1,4 +1,4 @@
-// 编译器（P1）：intent → 三方言编译产物。
+// 编译器（P1 → P3b）：intent → 方言编译产物（8 个内置 + 可注入自定义方言）。
 // 管线：validateIR → 净化 intent → 注入契约核心 → 方言渲染 → 校验 → seal。
 // 纯函数式：不联网、不调模型、不执行子进程；generatedAt 可由 options.now 注入以便确定性测试。
 
@@ -166,7 +166,7 @@ export function compile(ir, dialectId, options = {}) {
       code: "FORGE_E_COMPILE_DIALECT_UNKNOWN",
       level: "error",
       path: "dialect",
-      message: `方言 "${dialectId}" 未注册；P1 内置方言：${BUILTIN_DIALECT_IDS.join(" / ")}`
+      message: `方言 "${dialectId}" 未注册；内置方言：${BUILTIN_DIALECT_IDS.join(" / ")}（自定义方言须通过 loadCustomDialects / loadAllDialects 加载并传入 options.dialects）`
     });
     return fail();
   }
@@ -336,7 +336,7 @@ export function compile(ir, dialectId, options = {}) {
 }
 
 /**
- * 编译全部内置方言（deepseek / claude / gpt），并要求三份产物 contractHash 相同、总量不超预算。
+ * 编译全部注册方言（默认 8 个内置；传入 options.dialects 时含其中全部可用方言），要求所有产物 contractHash 相同、总量不超预算。
  * @returns {{ ok: boolean, errors: object[], warnings: object[], contractHash: string|null, artifacts: object[] }}
  */
 export function compileAll(ir, options = {}) {
@@ -358,7 +358,8 @@ export function compileAll(ir, options = {}) {
 
   const artifacts = [];
   const hashes = new Set();
-  for (const id of BUILTIN_DIALECT_IDS) {
+  const ids = [...BUILTIN_DIALECT_IDS.filter((id) => Object.hasOwn(registry, id)), ...Object.keys(registry).filter((id) => !BUILTIN_DIALECT_IDS.includes(id)).sort()];
+  for (const id of ids) {
     const res = compile(ir, id, { strict, dialects: registry, now });
     errors.push(...res.errors);
     warnings.push(...res.warnings);
@@ -378,7 +379,7 @@ export function compileAll(ir, options = {}) {
         code: "FORGE_E_COMPILE_BUDGET_EXCEEDED",
         level: "error",
         path: "artifacts",
-        message: `同一方言全部产物合计估算 ${total} tokens，超过契约预算 ${budget}`
+        message: `同一 IR 全部方言产物合计估算 ${total} tokens，超过契约预算 ${budget}`
       });
     }
   }

@@ -14,11 +14,11 @@ import { ERROR_CODES } from "../packages/core-contracts/errors.js";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => JSON.parse(fs.readFileSync(path.join(root, rel), "utf8"));
 
-test("方言注册表：只注册 deepseek / claude / gpt 三个内置方言，描述全部合法", () => {
-  assert.deepEqual([...BUILTIN_DIALECT_IDS], ["deepseek", "claude", "gpt"]);
+test("方言注册表：注册八个内置方言（deepseek / claude / gpt / gemini / kimi / qwen / grok / generic），描述全部合法", () => {
+  assert.deepEqual([...BUILTIN_DIALECT_IDS], ["deepseek", "claude", "gpt", "gemini", "kimi", "qwen", "grok", "generic"]);
   const res = loadDialects();
   assert.equal(res.ok, true, JSON.stringify(res.errors));
-  assert.deepEqual(Object.keys(res.dialects).sort(), ["claude", "deepseek", "gpt"]);
+  assert.deepEqual(Object.keys(res.dialects).sort(), ["claude", "deepseek", "gemini", "generic", "gpt", "grok", "kimi", "qwen"]);
   for (const id of BUILTIN_DIALECT_IDS) {
     const one = loadDialect(id);
     assert.equal(one.ok, true);
@@ -31,7 +31,7 @@ test("方言注册表：只注册 deepseek / claude / gpt 三个内置方言，�
     assert.ok(one.dialect.outputContract.length >= 1);
   }
   assert.equal(DIALECT_DIR, path.join(root, "packages", "forge-authoring", "dialects"));
-  assert.equal(fs.existsSync(path.join(DIALECT_DIR, "custom.json")), false, "P1 不加载自定义方言");
+  assert.equal(fs.existsSync(path.join(DIALECT_DIR, "custom.json")), false, "内置目录不含自定义方言（自定义方言由 loadCustomDialects 从独立目录加载）");
 });
 
 test("方言描述校验：结构不合法 → FORGE_E_DIALECT_INVALID", () => {
