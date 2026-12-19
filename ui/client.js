@@ -1270,6 +1270,7 @@
           return Array.isArray(b[edgeId]) ? b[edgeId] : [];
         }
         function persistEdgeBends(edgeId, pts) {
+          var before = bendSavedRef.current || {};
           var next = {};
           var old = bendSavedRef.current || {};
           Object.keys(old).forEach(function (k) { next[k] = old[k]; });
@@ -1282,7 +1283,12 @@
           api(API.canvasBends, op).then(function (res) {
             if (res && res.bends) { bendSavedRef.current = res.bends; setBends(res.bends); }
             setNote(pts && pts.length ? '转折点已保存（仅走线，不改 IR）' : '转折点已删除');
-          }, function (e) { setNote('转折点保存失败：' + errText(e)); });
+          }, function (e) {
+            // 保存失败不保留「幽灵白点」：回滚到上次已确认状态，否则用户会看到无法落盘的怪曲线。
+            bendSavedRef.current = before;
+            setBends(before);
+            setNote('转折点保存失败（已回滚）：' + errText(e));
+          });
         }
         function addManualBend(ev, edge) {
           if (!editing || editBusyRef.current || !canvas) return;
@@ -1797,8 +1803,9 @@
             routes[edgeId] = { points: all, length: len, labelPoint: null, manual: true };
           });
         }
-        if (editing && bends) {
+        if (bends) {
           // 只渲染用户手动添加的白点（无 tooltip、无详情面板）；系统自动转角不画点。
+          // 只读模式白点也保留（不可拖、无详情），这样手动改过的线一眼能和自动布线区分；编辑模式才可拖/双击删除。
           Object.keys(bends).forEach(function (edgeId) {
             var list = bends[edgeId];
             if (!Array.isArray(list)) return;
@@ -1807,6 +1814,7 @@
                 key: 'bend-' + edgeId + '-' + index,
                 transform: 'translate(' + pt.x + ' ' + pt.y + ')',
                 className: 'sp-cv-bend',
+                style: { pointerEvents: editing ? 'auto' : 'none', cursor: editing ? 'grab' : 'default' },
                 onPointerDown: function (ev) { bendDown(ev, edgeId, index); },
                 onPointerMove: bendMoveBend,
                 onPointerUp: bendUp,
