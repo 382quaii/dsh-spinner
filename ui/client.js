@@ -967,8 +967,10 @@
           var len1 = Math.abs(v1x) + Math.abs(v1y), len2 = Math.abs(v2x) + Math.abs(v2y);
           var r = Math.min(r0, len1 / 2, len2 / 2);
           if (r <= 0.5) { d += ' L ' + cur.x + ' ' + cur.y; continue; }
-          var a = { x: cur.x - (v1x === 0 ? 0 : (v1x > 0 ? 1 : -1) * r), y: cur.y - (v1y === 0 ? 0 : (v1y > 0 ? 1 : -1) * r) };
-          var b = { x: cur.x + (v2x === 0 ? 0 : (v2x > 0 ? 1 : -1) * r), y: cur.y + (v2y === 0 ? 0 : (v2y > 0 ? 1 : -1) * r) };
+          // 引脚 y 可能有 1e-15 级浮点残差：按「几乎为 0」判方向，否则转角端点会偏到错误一侧（先越角再折回的怪曲线）。
+          var EPS = 1e-6;
+          var a = { x: cur.x - (Math.abs(v1x) < EPS ? 0 : (v1x > 0 ? 1 : -1) * r), y: cur.y - (Math.abs(v1y) < EPS ? 0 : (v1y > 0 ? 1 : -1) * r) };
+          var b = { x: cur.x + (Math.abs(v2x) < EPS ? 0 : (v2x > 0 ? 1 : -1) * r), y: cur.y + (Math.abs(v2y) < EPS ? 0 : (v2y > 0 ? 1 : -1) * r) };
           d += ' L ' + a.x + ' ' + a.y + ' Q ' + cur.x + ' ' + cur.y + ' ' + b.x + ' ' + b.y;
         }
         var last = points[points.length - 1];

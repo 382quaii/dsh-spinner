@@ -476,8 +476,15 @@ export function roundedOrthoPath(points, radius = 8) {
     const len2 = Math.abs(v2.x) + Math.abs(v2.y);
     const r = Math.min(radius, len1 / 2, len2 / 2);
     if (r <= 0.5) { d += ` L ${cur.x} ${cur.y}`; continue; }
-    const p1 = { x: cur.x - (v1.x === 0 ? 0 : Math.sign(v1.x) * r), y: cur.y - (v1.y === 0 ? 0 : Math.sign(v1.y) * r) };
-    const p2 = { x: cur.x + (v2.x === 0 ? 0 : Math.sign(v2.x) * r), y: cur.y + (v2.y === 0 ? 0 : Math.sign(v2.y) * r) };
+    // 浮点残差（引脚坐标可能带 1e-15 量级的非零 y）：必须按「几乎为 0」判水平/竖直，
+    // 否则会把该轴上的微小残差当成方向，p2 朝错误一侧偏 r，Q 曲线会先越角再折回（看起来像高次函数）。
+    const EPS = 1e-6;
+    const s1x = Math.abs(v1.x) < EPS ? 0 : Math.sign(v1.x);
+    const s1y = Math.abs(v1.y) < EPS ? 0 : Math.sign(v1.y);
+    const s2x = Math.abs(v2.x) < EPS ? 0 : Math.sign(v2.x);
+    const s2y = Math.abs(v2.y) < EPS ? 0 : Math.sign(v2.y);
+    const p1 = { x: cur.x - s1x * r, y: cur.y - s1y * r };
+    const p2 = { x: cur.x + s2x * r, y: cur.y + s2y * r };
     d += ` L ${p1.x} ${p1.y} Q ${cur.x} ${cur.y} ${p2.x} ${p2.y}`;
     if (i === points.length - 2) {
       // 最后一个转角后的直线由下面统一追加
