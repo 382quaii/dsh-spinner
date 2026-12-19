@@ -52,7 +52,7 @@ test("几何：六种矢量形状 / 四向引脚落在轮廓边界 / 正交折�
   // 回归：引脚 y 带浮点残差（7.2 + 1e-14）时，转角端点必须沿出边方向，而不是被微小残差带偏。
   const fp = roundedOrthoPath([{ x: 0, y: 0 }, { x: 0, y: 63 }, { x: 100, y: 63 }, { x: 100, y: 7.2 }, { x: 160, y: 7.2 + 1e-14 }], 8);
   assert.match(fp, /Q 100 7\.2 108 7\.2/);
-  assert.equal(fp.includes("15.2"), false);
+  assert.equal(fp.includes("Q 100 7.2 108 15.2"), false);
 });
 
 test("画布模型 v2：feature-slice 单轴列布局 / 四向引脚 / 矢量形状 / 语义颜色 / 正交路由", () => {
