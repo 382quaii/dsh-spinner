@@ -27,7 +27,8 @@
         preview: '/api/spinner/preview',
         canvas: '/api/spinner/canvas',
         canvasLayout: '/api/spinner/canvas-layout',
-        canvasEdit: '/api/spinner/canvas-edit'
+        canvasEdit: '/api/spinner/canvas-edit',
+        canvasBends: '/api/spinner/canvas-bends'
       };
       var TABS = [
         ['overview', '概览'],
@@ -978,7 +979,38 @@
         return d;
       }
 
+      // 手动转折点（白点）路径：任意角度的直段 + 转角二次曲线（一个转折点只连接前后两条直段）。
+      function cvCurvedPolyline(points, radius) {
+        if (!points || points.length === 0) return '';
+        if (points.length === 1) return 'M ' + points[0].x + ' ' + points[0].y;
+        var r0 = radius || 10;
+        var d = 'M ' + points[0].x + ' ' + points[0].y;
+        for (var i = 1; i < points.length - 1; i += 1) {
+          var prev = points[i - 1], cur = points[i], next = points[i + 1];
+          var v1x = cur.x - prev.x, v1y = cur.y - prev.y, v2x = next.x - cur.x, v2y = next.y - cur.y;
+          var len1 = Math.sqrt(v1x * v1x + v1y * v1y), len2 = Math.sqrt(v2x * v2x + v2y * v2y);
+          if (len1 < 0.01 || len2 < 0.01) { d += ' L ' + cur.x + ' ' + cur.y; continue; }
+          var r = Math.min(r0, len1 * 0.35, len2 * 0.35);
+          var p1x = cur.x - (v1x / len1) * r, p1y = cur.y - (v1y / len1) * r;
+          var p2x = cur.x + (v2x / len2) * r, p2y = cur.y + (v2y / len2) * r;
+          d += ' L ' + p1x + ' ' + p1y + ' Q ' + cur.x + ' ' + cur.y + ' ' + p2x + ' ' + p2y;
+        }
+        var last = points[points.length - 1];
+        d += ' L ' + last.x + ' ' + last.y;
+        return d;
+      }
+
+      function cvDistanceToSegment(px, py, a, b) {
+        var vx = b.x - a.x, vy = b.y - a.y;
+        var l2 = vx * vx + vy * vy;
+        if (l2 < 1e-9) return Math.hypot(px - a.x, py - a.y);
+        var t = Math.max(0, Math.min(1, ((px - a.x) * vx + (py - a.y) * vy) / l2));
+        return Math.hypot(px - (a.x + t * vx), py - (a.y + t * vy));
+      }
+
       var CANVAS_CSS = [
+        '.sp-cv-bend{cursor:grab;}',
+        '.sp-cv-bend-dot{fill:#ffffff;stroke:#64748b;stroke-width:1.6;pointer-events:none;}',
         '.sp-cv-root{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;color:var(--dsw-alias-label-primary,#1f2328);font-size:13px;line-height:1.5;background:var(--dsw-alias-bg-base,#f8fafc);}',
         '.sp-cv-root *{box-sizing:border-box;}',
         '.sp-cv-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--dsw-alias-border-l1,#e5e7eb);background:var(--dsw-alias-bg-layer-1,#ffffff);}',
@@ -1104,6 +1136,10 @@
         var positionsRef = useRef({});
         var dragRef = useRef(null);
         var panRef = useRef(null);
+        var bendDragRef = useRef(null);
+        var bendSavedRef = useRef({});
+        var bendsState = useState({});
+        var bends = bendsState[0], setBends = bendsState[1];
         var requestSeq = useRef(0);
         var undoRef = useRef([]);
         var redoRef = useRef([]);
@@ -1153,6 +1189,9 @@
             setHistoryVer(function (v) { return v + 1; });
             setDraftMeta(res.draftMeta || null);
             setCanvas(res.canvas);
+            bendSavedRef.current = res.bends || {};
+            setBends(res.bends || {});
+            bendDragRef.current = null;
             setLoading(false);
             setView(startView(res.canvas));
           }, function (e) {
@@ -1225,10 +1264,81 @@
             setNote('布局保存失败：' + errText(e));
           });
         }
+        // ---------------- 手动转折点（白点）：仅用户添加的转角可见；系统自动转角始终由路由实时计算、不落盘、不显示白点 ----------------
+        function manualPointsOf(edgeId) {
+          var b = bendSavedRef.current || {};
+          return Array.isArray(b[edgeId]) ? b[edgeId] : [];
+        }
+        function persistEdgeBends(edgeId, pts) {
+          var next = {};
+          var old = bendSavedRef.current || {};
+          Object.keys(old).forEach(function (k) { next[k] = old[k]; });
+          if (pts && pts.length) next[edgeId] = pts; else delete next[edgeId];
+          bendSavedRef.current = next;
+          setBends(next);
+          var op = pts && pts.length
+            ? { template: templateId, op: 'set', edgeId: edgeId, points: pts }
+            : { template: templateId, op: 'remove', edgeId: edgeId };
+          api(API.canvasBends, op).then(function (res) {
+            if (res && res.bends) { bendSavedRef.current = res.bends; setBends(res.bends); }
+            setNote(pts && pts.length ? '转折点已保存（仅走线，不改 IR）' : '转折点已删除');
+          }, function (e) { setNote('转折点保存失败：' + errText(e)); });
+        }
+        function addManualBend(ev, edge) {
+          if (!editing || editBusyRef.current || !canvas) return;
+          var w = clientToWorld(ev);
+          var cur = manualPointsOf(edge.id);
+          var r = routeOf(edge);
+          var pts = r && r.points ? r.points : [];
+          var best = 0, bestD = Infinity;
+          for (var i = 0; i < pts.length - 1; i += 1) {
+            var d = cvDistanceToSegment(w.x, w.y, pts[i], pts[i + 1]);
+            if (d < bestD) { bestD = d; best = i; }
+          }
+          var insertAt = Math.max(0, Math.min(cur.length, best));
+          var next = cur.slice();
+          next.splice(insertAt, 0, { x: Math.round(w.x * 100) / 100, y: Math.round(w.y * 100) / 100 });
+          persistEdgeBends(edge.id, next);
+        }
+        function removeManualBend(edgeId, index) {
+          var cur = manualPointsOf(edgeId).slice();
+          cur.splice(index, 1);
+          persistEdgeBends(edgeId, cur);
+        }
+        function bendDown(ev, edgeId, index) {
+          if (!editing) return;
+          ev.stopPropagation();
+          if (ev.button !== 0) return;
+          try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+          bendDragRef.current = { edgeId: edgeId, index: index, moved: false };
+        }
+        function bendMoveBend(ev) {
+          var bd = bendDragRef.current;
+          if (!bd) return;
+          ev.stopPropagation();
+          var cur = manualPointsOf(bd.edgeId).slice();
+          if (!cur[bd.index]) return;
+          var w = clientToWorld(ev);
+          cur[bd.index] = { x: Math.round(w.x * 100) / 100, y: Math.round(w.y * 100) / 100 };
+          var next = {}; var old = bendSavedRef.current || {};
+          Object.keys(old).forEach(function (k) { next[k] = old[k]; });
+          next[bd.edgeId] = cur;
+          bd.moved = true;
+          bendSavedRef.current = next;
+          setBends(next);
+        }
+        function bendUp(ev) {
+          var bd = bendDragRef.current;
+          if (!bd) return;
+          bendDragRef.current = null;
+          if (bd.moved) persistEdgeBends(bd.edgeId, manualPointsOf(bd.edgeId));
+        }
+
         function resetLayout() {
           api(API.canvasLayout, { template: templateId, clear: true }).then(function () {
+            api(API.canvasBends, { template: templateId, op: 'clear' }).then(function () {}, function () {});
             loadCanvas(templateId);
-            setNote('已整理：恢复单轴自动分层');
+            setNote('已整理：恢复单轴自动分层（手动转折点已清除）');
           }, function (e) {
             setNote('整理失败：' + errText(e));
           });
@@ -1661,10 +1771,54 @@
         var edgesView = [];
         var edgeLabels = [];
         var miniNodes = [];
+        var bendHandleEls = [];
         if (canvas && !miniCollapsed) {
           nodesView = canvas.nodes.map(function (n) { return positions[n.id] ? Object.assign({}, n, positions[n.id]) : n; });
           nodesView.forEach(function (n) { nodeMap[n.id] = n; });
           routes = cvRouteAllEdges(nodesView, canvas.edges);
+          // 手动转折点：只对用户添加过白点的边改走 [源引脚, ...白点, 目标引脚] 的直段+转角曲线；
+          // 其余边继续由 cvRouteAllEdges 实时寻路（自动转角不留点、不显示白点）。
+          var manualMap = bendSavedRef.current || {};
+          Object.keys(manualMap).forEach(function (edgeId) {
+            var pts = manualMap[edgeId];
+            if (!Array.isArray(pts) || pts.length === 0) return;
+            var edge = canvas.edges.filter(function (e) { return e.id === edgeId; })[0];
+            if (!edge) return;
+            var fn = nodeMap[edge.from.node], tn = nodeMap[edge.to.node];
+            if (!fn || !tn) return;
+            var fp = (fn.outputs || []).filter(function (p) { return p.name === edge.from.port; })[0];
+            var tp = (tn.inputs || []).filter(function (p) { return p.name === edge.to.port; })[0];
+            if (!fp || !tp) return;
+            var all = [{ x: fn.x + fp.x, y: fn.y + fp.y }]
+              .concat(pts.map(function (p) { return { x: p.x, y: p.y }; }))
+              .concat([{ x: tn.x + tp.x, y: tn.y + tp.y }]);
+            var len = 0;
+            for (var i = 1; i < all.length; i += 1) len += Math.hypot(all[i].x - all[i - 1].x, all[i].y - all[i - 1].y);
+            routes[edgeId] = { points: all, length: len, labelPoint: null, manual: true };
+          });
+        }
+        if (editing && bends) {
+          // 只渲染用户手动添加的白点（无 tooltip、无详情面板）；系统自动转角不画点。
+          Object.keys(bends).forEach(function (edgeId) {
+            var list = bends[edgeId];
+            if (!Array.isArray(list)) return;
+            list.forEach(function (pt, index) {
+              bendHandleEls.push(h('g', {
+                key: 'bend-' + edgeId + '-' + index,
+                transform: 'translate(' + pt.x + ' ' + pt.y + ')',
+                className: 'sp-cv-bend',
+                onPointerDown: function (ev) { bendDown(ev, edgeId, index); },
+                onPointerMove: bendMoveBend,
+                onPointerUp: bendUp,
+                onPointerCancel: bendUp,
+                onDoubleClick: function (ev) { ev.stopPropagation(); ev.preventDefault(); removeManualBend(edgeId, index); },
+                onClick: function (ev) { ev.stopPropagation(); }
+              },
+                h('circle', { r: 9, className: 'sp-cv-bend-hit', fill: 'transparent' }),
+                h('circle', { r: 4.5, className: 'sp-cv-bend-dot' })
+              ));
+            });
+          });
         }
         function routeOf(edge) {
           var r = routes[edge.id];
@@ -1702,7 +1856,7 @@
           canvas.edges.forEach(function (edge) {
             var r = routeOf(edge);
             if (!r || !r.points || r.points.length < 2) return;
-            var d = cvRoundedOrthoPath(r.points, 8);
+            var d = r.manual ? cvCurvedPolyline(r.points, 10) : cvRoundedOrthoPath(r.points, 8);
             var active = selection && selection.type === 'edge' && selection.id === edge.id;
             var dim = isDimEdge(edge);
             var focused = focusEdges && focusEdges[edge.id] && !dim;
@@ -1725,7 +1879,8 @@
                 onPointerDown: function (ev) { ev.stopPropagation(); },
                 onPointerEnter: function () { setHover({ type: 'edge', id: edge.id }); },
                 onPointerLeave: function () { setHover(null); },
-                onClick: function (ev) { ev.stopPropagation(); setSelection({ type: 'edge', id: edge.id }); }
+                onClick: function (ev) { ev.stopPropagation(); setSelection({ type: 'edge', id: edge.id }); },
+                onDoubleClick: function (ev) { ev.stopPropagation(); if (editing) { ev.preventDefault(); addManualBend(ev, edge); } }
               }),
               h('path', {
                 className: 'sp-cv-edge' + (active ? ' selected' : '') + (dim ? ' dim' : '') + (focused ? ' focus' : ''),
@@ -1816,7 +1971,8 @@
               h('g', { className: 'sp-cv-columns' }, colEls),
               h('g', { className: 'sp-cv-edges' }, edgesView),
               h('g', { className: 'sp-cv-nodes' }, nodesEls),
-              h('g', { className: 'sp-cv-edge-labels', pointerEvents: 'none' }, edgeLabels)
+              h('g', { className: 'sp-cv-edge-labels', pointerEvents: 'none' }, edgeLabels),
+              h('g', { className: 'sp-cv-bends' }, bendHandleEls)
             )
           );
         }
@@ -1886,7 +2042,7 @@
               ) : null,
               svg,
               editing ? h('div', { className: 'sp-cv-edit-hint' },
-                wirePendingRef.current || (wireDraft && wireDraft.anchor) ? (function () { var wa2 = wireDraft && wireDraft.anchor ? wireDraft.anchor : wirePendingRef.current; return '已选起点 ' + wa2.node + '.' + wa2.port + ' → 点击或拖到' + (wa2.dir === 'out' ? '输入' : '输出') + '引脚；点空白取消'; })() : '编辑连线：拖输出引脚到输入引脚（或依次点两个引脚）；选中连线可删除；草稿自动保存'
+                wirePendingRef.current || (wireDraft && wireDraft.anchor) ? (function () { var wa2 = wireDraft && wireDraft.anchor ? wireDraft.anchor : wirePendingRef.current; return '已选起点 ' + wa2.node + '.' + wa2.port + ' → 点击或拖到' + (wa2.dir === 'out' ? '输入' : '输出') + '引脚；点空白取消'; })() : '编辑连线：拖/点引脚连线；选中线删除；双击连线加转折白点；拖白点调线；双击白点删除'
               ) : null,
               wirePreview ? h('svg', { className: 'sp-cv-svg', style: { position: 'absolute', inset: 0, pointerEvents: 'none' }, 'aria-hidden': 'true' },
                 h('g', { transform: 'translate(' + view.x + ' ' + view.y + ') scale(' + view.k + ')' }, wirePreview)

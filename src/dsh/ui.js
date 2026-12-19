@@ -28,7 +28,11 @@ import {
   sanitizeLayoutPositions,
   canvasDraftsFile,
   readCanvasDrafts,
-  writeCanvasDrafts
+  writeCanvasDrafts,
+  canvasBendsFile,
+  readCanvasBends,
+  writeCanvasBends,
+  sanitizeWireBends
 } from "./preferences.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -43,7 +47,8 @@ export const SPINNER_API = Object.freeze({
   preview: "/api/spinner/preview",
   canvas: "/api/spinner/canvas",
   canvasLayout: "/api/spinner/canvas-layout",
-  canvasEdit: "/api/spinner/canvas-edit"
+  canvasEdit: "/api/spinner/canvas-edit",
+  canvasBends: "/api/spinner/canvas-bends"
 });
 
 /** 五种 org 模式的说明元数据（展示用；真实构造在 forge-org/patterns.js）。 */
@@ -265,6 +270,7 @@ export function createSpinnerApi(options = {}) {
   const file = options.preferencesFile ?? preferencesFile(options.env ?? process.env);
   const layoutsFile = options.layoutsFile ?? canvasLayoutsFile(options.env ?? process.env);
   const draftsFile = options.draftsFile ?? canvasDraftsFile(options.env ?? process.env);
+  const bendsFile = options.bendsFile ?? canvasBendsFile(options.env ?? process.env);
 
   function updatePreferences(patch) {
     const check = validatePreferencesPatch(patch);
@@ -303,13 +309,51 @@ export function createSpinnerApi(options = {}) {
       draftMeta = { exists: true, updatedAt: draft.updatedAt ?? null, source: "draft", error: draftsRead.error };
     }
     const saved = readCanvasLayouts(layoutsFile);
+    const savedBends = readCanvasBends(bendsFile);
     const model = buildCanvasModel(ir, { layout: saved.layouts[template], templateId: template });
     return {
       ok: true,
       canvas: model,
       draftMeta,
+      bends: savedBends.bends[template] || {},
+      bendsMeta: { template, exists: savedBends.exists, error: savedBends.error },
       layoutMeta: { template, file: layoutsFile, exists: saved.exists, error: saved.error, hasSavedLayout: Boolean(saved.layouts[template]) }
     };
+  }
+
+  /** P5c-2：手动转折点（只存视图元数据；系统自动转角不落盘、不显示白点）。 */
+  function updateCanvasBends(body = {}) {
+    const template = body?.template;
+    if (typeof template !== "string" || !STARTER_TEMPLATE_IDS.includes(template)) {
+      return { ok: false, errors: [diag("SPINNER_E_INPUT", "template", `未知的内置模板 "${String(template)}"；可用：${STARTER_TEMPLATE_IDS.join(" / ")}`)] };
+    }
+    const op = body?.op;
+    const all = { ...readCanvasBends(bendsFile).bends };
+    const current = { ...(all[template] || {}) };
+    if (op === "clear") {
+      delete all[template];
+    } else if (op === "set") {
+      const edgeId = body.edgeId;
+      if (typeof edgeId !== "string" || !edgeId) return { ok: false, errors: [diag("SPINNER_E_INPUT", "edgeId", "需要 edgeId 字符串")] };
+      if (!Array.isArray(body.points)) return { ok: false, errors: [diag("SPINNER_E_INPUT", "points", "points 必须是 [{x,y},...] 数组")] };
+      const clean = sanitizeWireBends({ [edgeId]: body.points })[edgeId] || [];
+      if (clean.length === 0 && body.points.length > 0) return { ok: false, errors: [diag("SPINNER_E_INPUT", "points", "points 里没有合法的有限数字坐标")] };
+      if (clean.length === 0) delete current[edgeId]; else current[edgeId] = clean;
+      if (Object.keys(current).length > 0) all[template] = current; else delete all[template];
+    } else if (op === "remove") {
+      const edgeId = body.edgeId;
+      if (typeof edgeId !== "string" || !edgeId) return { ok: false, errors: [diag("SPINNER_E_INPUT", "edgeId", "需要 edgeId 字符串")] };
+      delete current[edgeId];
+      if (Object.keys(current).length > 0) all[template] = current; else delete all[template];
+    } else {
+      return { ok: false, errors: [diag("SPINNER_E_INPUT", "op", "op 必须是 set / remove / clear")] };
+    }
+    try {
+      writeCanvasBends(bendsFile, all);
+    } catch (e) {
+      return { ok: false, errors: [diag("SPINNER_E_BENDS_IO", "bends", `保存手动转折点失败：${e?.message ?? e}`)] };
+    }
+    return { ok: true, template, bends: all[template] || {} };
   }
 
   /** P5c：编辑连线草稿（add-edge / remove-edge / set-edges 撤销用 / reset 恢复模板）。只写 canvas-drafts.json，绝不改 templates/*.json。 */
@@ -436,6 +480,7 @@ export function createSpinnerApi(options = {}) {
     preferenceFile: file,
     layoutsFile,
     draftsFile,
+    bendsFile,
     templatesDir,
     overview: () => buildOverview({ templatesDir, prefsFile: file }),
     updatePreferences,
@@ -443,7 +488,8 @@ export function createSpinnerApi(options = {}) {
     preview: (params = {}) => buildPreview({ ...params, templatesDir }),
     canvas,
     updateCanvasLayout,
-    editCanvas
+    editCanvas,
+    updateCanvasBends
   };
 }
 
@@ -519,6 +565,11 @@ export function createSpinnerRoutes(api) {
     if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, errors: [diag("SPINNER_E_INPUT", "", "请求体必须是 JSON 对象")] };
     return api.editCanvas({ template: body.template, op: body.op });
   }, ["POST"]);
+  const canvasBends = json(async (req) => {
+    const body = await readJsonBody(req);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, errors: [diag("SPINNER_E_INPUT", "", "请求体必须是 JSON 对象")] };
+    return api.updateCanvasBends({ template: body.template, op: body.op, edgeId: body.edgeId, points: body.points });
+  }, ["POST"]);
 
   return [
     { kind: "exact", path: SPINNER_API.overview, handler: overview },
@@ -526,7 +577,8 @@ export function createSpinnerRoutes(api) {
     { kind: "exact", path: SPINNER_API.preview, handler: preview },
     { kind: "exact", path: SPINNER_API.canvas, handler: canvas },
     { kind: "exact", path: SPINNER_API.canvasLayout, handler: canvasLayout },
-    { kind: "exact", path: SPINNER_API.canvasEdit, handler: canvasEdit }
+    { kind: "exact", path: SPINNER_API.canvasEdit, handler: canvasEdit },
+    { kind: "exact", path: SPINNER_API.canvasBends, handler: canvasBends }
   ];
 }
 

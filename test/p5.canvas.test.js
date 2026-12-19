@@ -496,3 +496,48 @@ test("P5c 连线草稿：add-edge / remove-edge / set-edges 撤销 / reset 与�
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("P5c-2 手动转折点：只存视图元数据 set/remove/clear，随画布返回 bends", () => {
+  const dir = tmpDir();
+  try {
+    const api = createSpinnerApi({
+      preferencesFile: path.join(dir, "preferences.json"),
+      layoutsFile: path.join(dir, "canvas-layouts.json"),
+      draftsFile: path.join(dir, "canvas-drafts.json"),
+      bendsFile: path.join(dir, "canvas-bends.json")
+    });
+    const before = api.canvas({ template: "feature-slice" });
+    assert.deepEqual(before.bends, {});
+    const set = api.updateCanvasBends({ template: "feature-slice", op: "set", edgeId: "e-start-implement", points: [{ x: 300.005, y: 100.444 }, { x: 500, y: 100 }] });
+    assert.equal(set.ok, true);
+    assert.equal(set.bends["e-start-implement"].length, 2);
+    assert.equal(set.bends["e-start-implement"][0].x, 300.01);
+    const after = api.canvas({ template: "feature-slice" });
+    assert.equal(after.bends["e-start-implement"].length, 2);
+    assert.equal(after.canvas.edges.length, 25, "转折点不改 IR/边数量");
+    assert.equal(fs.readFileSync(path.join(root, "templates", "feature-slice.json"), "utf8").includes("canvas-bends"), false);
+    // 其它模板互不影响
+    assert.deepEqual(api.canvas({ template: "research-brief" }).bends, {});
+    // 删除某条边的转折点
+    const removed = api.updateCanvasBends({ template: "feature-slice", op: "remove", edgeId: "e-start-implement" });
+    assert.equal(removed.ok, true);
+    assert.deepEqual(removed.bends, {});
+    // 再设后 clear
+    api.updateCanvasBends({ template: "feature-slice", op: "set", edgeId: "e-start-clarify", points: [{ x: 10, y: 20 }] });
+    const cleared = api.updateCanvasBends({ template: "feature-slice", op: "clear" });
+    assert.equal(cleared.ok, true);
+    assert.deepEqual(cleared.bends, {});
+    assert.equal(api.updateCanvasBends({ template: "feature-slice", op: "bogus" }).ok, false);
+    assert.equal(api.updateCanvasBends({ template: "nope", op: "clear" }).ok, false);
+    assert.equal(api.updateCanvasBends({ template: "feature-slice", op: "set", edgeId: "e-x", points: [{ x: "a", y: 1 }] }).ok, false);
+    const json = JSON.parse(fs.readFileSync(path.join(dir, "canvas-bends.json"), "utf8"));
+    assert.equal(json.version, 1);
+    assert.deepEqual(json.bends, {});
+    fs.writeFileSync(path.join(dir, "canvas-bends.json"), "{broken", "utf8");
+    const cur = api.canvas({ template: "feature-slice" });
+    assert.deepEqual(cur.bends, {});
+    assert.match(cur.bendsMeta.error, /连线转折点文件已损坏/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

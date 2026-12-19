@@ -113,7 +113,7 @@ test("overview：插件元数据 / 八方言 / 三模板 / 五模式 / 能力地
     const o = api.overview();
     assert.equal(o.ok, true);
     assert.equal(o.plugin.name, "dsh-spinner");
-  assert.equal(o.plugin.version, "0.12.1");
+  assert.equal(o.plugin.version, "0.13.0");
     assert.deepEqual(o.plugin.tools, [...SPINNER_TOOL_NAMES]);
     assert.deepEqual(o.dialects.map((d) => d.id), [...BUILTIN_DIALECT_IDS]);
     assert.equal(o.dialects.length, 8);
@@ -258,7 +258,7 @@ test("路由：GET overview / POST preferences / POST preview 的 JSON 响应、
     const file = path.join(dir, "preferences.json");
     const api = createSpinnerApi({ preferencesFile: file });
     const routes = createSpinnerRoutes(api);
-    assert.deepEqual(routes.map((r) => r.path), [SPINNER_API.overview, SPINNER_API.preferences, SPINNER_API.preview, SPINNER_API.canvas, SPINNER_API.canvasLayout, SPINNER_API.canvasEdit]);
+    assert.deepEqual(routes.map((r) => r.path), [SPINNER_API.overview, SPINNER_API.preferences, SPINNER_API.preview, SPINNER_API.canvas, SPINNER_API.canvasLayout, SPINNER_API.canvasEdit, SPINNER_API.canvasBends]);
     const byPath = Object.fromEntries(routes.map((r) => [r.path, r]));
 
     async function call(routePath, method, body, rawBody) {
@@ -345,11 +345,11 @@ test("路由注册：registerSpinnerRoutes 在 webServer 上注册完整路由�
     const webServer = { register(route) { registered.push(route); return () => { disposed += 1; }; } };
     const res = registerSpinnerRoutes({ get: (name) => (name === "webServer" ? webServer : undefined) }, { api });
     assert.equal(res.registered, true);
-    assert.deepEqual(res.paths, [SPINNER_API.overview, SPINNER_API.preferences, SPINNER_API.preview, SPINNER_API.canvas, SPINNER_API.canvasLayout, SPINNER_API.canvasEdit]);
+    assert.deepEqual(res.paths, [SPINNER_API.overview, SPINNER_API.preferences, SPINNER_API.preview, SPINNER_API.canvas, SPINNER_API.canvasLayout, SPINNER_API.canvasEdit, SPINNER_API.canvasBends]);
     assert.deepEqual(registered.map((r) => r.path), [...res.paths]);
     assert.ok(registered.every((r) => r.kind === "exact" && typeof r.handler === "function"));
     res.dispose();
-    assert.equal(disposed, 6);
+    assert.equal(disposed, 7);
 
     const missing = registerSpinnerRoutes({ get: () => undefined }, { api });
     assert.equal(missing.registered, false);
@@ -437,8 +437,8 @@ test("Host apply：ctx.inject(['webServer']) 注册 UI 路由且不影响三个�
   apply(ctx, {});
   assert.deepEqual(registeredTools, [...SPINNER_TOOL_NAMES]);
   assert.deepEqual(injections, [["webServer"]]);
-  assert.deepEqual(registeredRoutes.map((r) => r.path), [SPINNER_API.overview, SPINNER_API.preferences, SPINNER_API.preview, SPINNER_API.canvas, SPINNER_API.canvasLayout, SPINNER_API.canvasEdit]);
-  assert.equal(registeredRoutes.length, 6);
+  assert.deepEqual(registeredRoutes.map((r) => r.path), [SPINNER_API.overview, SPINNER_API.preferences, SPINNER_API.preview, SPINNER_API.canvas, SPINNER_API.canvasLayout, SPINNER_API.canvasEdit, SPINNER_API.canvasBends]);
+  assert.equal(registeredRoutes.length, 7);
   for (const d of disposers) d();
-  assert.equal(routesDisposed, 6);
+  assert.equal(routesDisposed, 7);
 });

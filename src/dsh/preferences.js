@@ -254,3 +254,83 @@ export function writeCanvasDrafts(file, drafts) {
   }
   return clean;
 }
+
+// ---------------------------------------------------------------------------
+// P5c-2：手动转折点（用户在连线上添加的白色圆点；按模板 + edgeId 持久化，纯视图元数据，不进 IR）。
+// 文件：<DSH_HOME 或 ~/.dsh>/storages/dsh-spinner/canvas-bends.json
+// ---------------------------------------------------------------------------
+
+export function canvasBendsFile(env = process.env) {
+  return path.join(path.dirname(preferencesFile(env)), "canvas-bends.json");
+}
+
+/** 清理手动转折点：{edgeId:[{x,y}...]}；每条边最多 16 个点，坐标 ±1e6、保留 2 位小数。 */
+export function sanitizeWireBends(bends) {
+  const out = {};
+  if (!isPlainObject(bends)) return out;
+  let edges = 0;
+  for (const [edgeId, list] of Object.entries(bends)) {
+    if (edges >= 500) break;
+    if (typeof edgeId !== "string" || !edgeId || edgeId.length > 200 || !Array.isArray(list)) continue;
+    const pts = [];
+    for (const p of list) {
+      if (pts.length >= 16) break;
+      if (!isPlainObject(p)) continue;
+      const x = typeof p.x === "number" && Number.isFinite(p.x) ? Math.max(-1e6, Math.min(1e6, p.x)) : null;
+      const y = typeof p.y === "number" && Number.isFinite(p.y) ? Math.max(-1e6, Math.min(1e6, p.y)) : null;
+      if (x === null || y === null) continue;
+      pts.push({ x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 });
+    }
+    if (pts.length > 0) { out[edgeId] = pts; edges += 1; }
+  }
+  return out;
+}
+
+/** 读取手动转折点：{bends:{templateId:{edgeId:[{x,y}]}}, exists, error}；损坏回退空对象。 */
+export function readCanvasBends(file) {
+  if (typeof file !== "string" || !file) return { bends: {}, exists: false, error: null };
+  let text;
+  try {
+    if (!fs.existsSync(file)) return { bends: {}, exists: false, error: null };
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return { bends: {}, exists: false, error: `读取连线转折点失败：${e?.message ?? e}` };
+  }
+  try {
+    const raw = JSON.parse(text.replace(/^\uFEFF/, ""));
+    const bends = {};
+    if (isPlainObject(raw?.bends)) {
+      for (const [templateId, map] of Object.entries(raw.bends)) {
+        if (typeof templateId !== "string" || !/^[A-Za-z0-9._-]{1,100}$/.test(templateId)) continue;
+        const clean = sanitizeWireBends(map);
+        if (Object.keys(clean).length > 0) bends[templateId] = clean;
+      }
+    }
+    return { bends, exists: true, error: null };
+  } catch (e) {
+    return { bends: {}, exists: true, error: `连线转折点文件已损坏，已忽略：${e?.message ?? e}` };
+  }
+}
+
+/** 原子写手动转折点：{version:1, bends:{templateId:{edgeId:[{x,y}]}}}。 */
+export function writeCanvasBends(file, bends) {
+  if (typeof file !== "string" || !file) throw new Error("writeCanvasBends: 缺少目标文件路径");
+  const clean = {};
+  if (isPlainObject(bends)) {
+    for (const [templateId, map] of Object.entries(bends)) {
+      if (typeof templateId !== "string" || !/^[A-Za-z0-9._-]{1,100}$/.test(templateId)) continue;
+      const b = sanitizeWireBends(map);
+      if (Object.keys(b).length > 0) clean[templateId] = b;
+    }
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify({ version: 1, bends: clean }, null, 2)}\n`, "utf8");
+  try {
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    throw e;
+  }
+  return clean;
+}
