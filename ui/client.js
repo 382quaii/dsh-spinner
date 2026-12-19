@@ -26,7 +26,8 @@
         preferences: '/api/spinner/preferences',
         preview: '/api/spinner/preview',
         canvas: '/api/spinner/canvas',
-        canvasLayout: '/api/spinner/canvas-layout'
+        canvasLayout: '/api/spinner/canvas-layout',
+        canvasEdit: '/api/spinner/canvas-edit'
       };
       var TABS = [
         ['overview', '概览'],
@@ -705,7 +706,7 @@
 
       // 浏览器端画布几何（与 packages/forge-canvas/geometry.js 同算法的内联拷贝：四向引脚、矢量形状、正交避障路由）。
       // 拖动节点时需要用本地坐标实时重算边，不能每次拖动都请求 Host；故此处内联一份无导出纯函数。
-      var CV_STUB = 28;
+      var CV_STUB = 48;
       var CV_PAD = 10;
       var CV_BEND_COST = 26;
       var CV_DIR_VEC = [{ dx: 1, dy: 0 }, { dx: -1, dy: 0 }, { dx: 0, dy: 1 }, { dx: 0, dy: -1 }];
@@ -1047,7 +1048,15 @@
         '.sp-cv-statgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;font-size:12px;}',
         '.sp-cv-statgrid .cell{border:1px solid var(--dsw-alias-border-l1,#e5e7eb);border-radius:8px;padding:5px 8px;background:var(--dsw-alias-bg-layer-2,#f9fafb);min-width:0;}',
         '.sp-cv-statgrid .n{font-weight:650;font-size:14px;}',
-        '.sp-cv-statgrid .k{font-size:10.5px;color:var(--dsw-alias-label-secondary,#6b7280);}'
+        '.sp-cv-statgrid .k{font-size:10.5px;color:var(--dsw-alias-label-secondary,#6b7280);}',
+        '.sp-cv-active{border-color:var(--dsw-alias-brand-primary,#2563eb) !important;color:var(--dsw-alias-brand-primary,#2563eb) !important;font-weight:650;}',
+        '.sp-cv-pin{pointer-events:none;}',
+        '.sp-cv-pin-hit{fill:transparent;stroke:transparent;pointer-events:all;cursor:crosshair;}',
+        '.sp-cv-pin-ring{fill:none;stroke:var(--dsw-alias-brand-primary,#2563eb);stroke-width:2;pointer-events:none;}',
+        '.sp-cv-pin-cand{fill:rgba(37,99,235,.12);stroke:var(--dsw-alias-brand-primary,#2563eb);stroke-width:1.2;stroke-dasharray:3 2;pointer-events:none;}',
+        '.sp-cv-wire-preview{fill:none;stroke:var(--dsw-alias-brand-primary,#2563eb);stroke-width:2;stroke-dasharray:6 4;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;}',
+        '.sp-cv-edit-hint{position:absolute;left:12px;top:12px;max-width:calc(100% - 230px);padding:5px 9px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1,#e5e7eb);background:var(--dsw-alias-bg-layer-1,#ffffff);box-shadow:0 2px 6px rgba(0,0,0,.08);font-size:11px;color:var(--dsw-alias-label-secondary,#475569);z-index:2;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+        '.sp-cv-del-btn{border:1px solid rgba(185,28,28,.35) !important;color:var(--dsw-alias-state-error-primary,#b91c1c) !important;background:rgba(185,28,28,.06) !important;}'
       ].join('\n');
 
       function canvasTruncate(text, max) {
@@ -1079,11 +1088,26 @@
         var panning = panningState[0], setPanning = panningState[1];
         var filterState = useState(null);
         var wireFilter = filterState[0], setWireFilter = filterState[1];
+        var miniCollapsedState = useState(false);
+        var miniCollapsed = miniCollapsedState[0], setMiniCollapsed = miniCollapsedState[1];
+        var editingState = useState(false);
+        var editing = editingState[0], setEditing = editingState[1];
+        var draftMetaState = useState(null);
+        var draftMeta = draftMetaState[0], setDraftMeta = draftMetaState[1];
+        var wireDraftState = useState(null);
+        var wireDraft = wireDraftState[0], setWireDraft = wireDraftState[1];
+        var historyState = useState(0);
+        var historyVer = historyState[0], setHistoryVer = historyState[1];
         var vpRef = useRef(null);
         var positionsRef = useRef({});
         var dragRef = useRef(null);
         var panRef = useRef(null);
         var requestSeq = useRef(0);
+        var undoRef = useRef([]);
+        var redoRef = useRef([]);
+        var wireRef = useRef(null);
+        var wirePendingRef = useRef(null);
+        var editBusyRef = useRef(false);
 
         function startView(model) {
           var b = model && model.bounds ? model.bounds : { minX: 0, minY: 0 };
@@ -1118,6 +1142,14 @@
             setSelection(null);
             setHover(null);
             setWireFilter(null);
+            setEditing(false);
+            setWireDraft(null);
+            wireRef.current = null;
+            wirePendingRef.current = null;
+            undoRef.current = [];
+            redoRef.current = [];
+            setHistoryVer(function (v) { return v + 1; });
+            setDraftMeta(res.draftMeta || null);
             setCanvas(res.canvas);
             setLoading(false);
             setView(startView(res.canvas));
@@ -1200,14 +1232,220 @@
           });
         }
 
+        // ---------------- P5c：连线编辑（只改草稿；模板文件不动） ----------------
+        function snapshotEdges() {
+          var out = [];
+          if (canvas && Array.isArray(canvas.edges)) {
+            canvas.edges.forEach(function (e) { if (e && e.raw) out.push(JSON.parse(JSON.stringify(e.raw))); });
+          }
+          return out;
+        }
+        function bumpHistory() { setHistoryVer(function (v) { return v + 1; }); }
+        function applyEditResponse(res, okNote, undoSnapshot) {
+          if (res && res.canvas) setCanvas(res.canvas);
+          if (res && res.draftMeta) setDraftMeta(res.draftMeta);
+          if (undoSnapshot) {
+            undoRef.current.push(undoSnapshot);
+            if (undoRef.current.length > 30) undoRef.current.shift();
+            redoRef.current = [];
+            bumpHistory();
+          }
+          setNote(okNote || '草稿已保存（不改模板文件）');
+        }
+        function runCanvasEdit(op, okNote, undoSnapshot) {
+          if (!canvas || editBusyRef.current) return;
+          editBusyRef.current = true;
+          setNote('正在保存连线草稿…');
+          api(API.canvasEdit, { template: templateId, op: op }).then(function (res) {
+            editBusyRef.current = false;
+            if (!res || res.ok === false) { setNote('编辑失败：' + (res && res.errors && res.errors[0] ? res.errors[0].message : '未知错误')); return; }
+            applyEditResponse(res, okNote, undoSnapshot);
+            setWireDraft(null);
+            wireRef.current = null;
+            wirePendingRef.current = null;
+          }, function (e) {
+            editBusyRef.current = false;
+            setNote('编辑失败：' + errText(e));
+          });
+        }
+        function clientToWorld(ev) {
+          var vp = vpRef.current;
+          var rect = vp ? vp.getBoundingClientRect() : { left: 0, top: 0 };
+          return { x: (ev.clientX - rect.left - view.x) / view.k, y: (ev.clientY - rect.top - view.y) / view.k };
+        }
+        function pinAt(nodeId, port, dir) {
+          if (!canvas) return null;
+          var n = nodeMap[nodeId];
+          if (!n) return null;
+          var list = dir === 'out' ? n.outputs : n.inputs;
+          for (var i = 0; i < list.length; i += 1) if (list[i].name === port) return { node: nodeId, port: port, dir: dir, x: n.x + list[i].x, y: n.y + list[i].y };
+          return null;
+        }
+        function anchorFromPin(nodeId, port, dir) {
+          var p = pinAt(nodeId, port, dir);
+          return p ? { node: p.node, port: p.port, dir: p.dir, x: p.x, y: p.y } : null;
+        }
+        function candidateTargets(dir) {
+          var out = {};
+          if (!canvas) return out;
+          var want = dir === 'out' ? 'in' : 'out';
+          var cur = wirePendingRef.current || (wireRef.current && wireRef.current.anchor);
+          if (!cur) return out;
+          canvas.nodes.forEach(function (n) {
+            if (n.id === cur.node) return;
+            (want === 'in' ? n.inputs : n.outputs).forEach(function (p) { out[n.id + '\u0000' + p.name] = true; });
+          });
+          return out;
+        }
+        function connectPins(a, b) {
+          if (!a || !b || a.dir === b.dir) { setNote('连线需要从输出引脚连到输入引脚'); return; }
+          var outPin = a.dir === 'out' ? a : b;
+          var inPin = a.dir === 'in' ? a : b;
+          if (outPin.node === inPin.node) { setNote('不能把连线连到同一节点'); return; }
+          var dup = canvas && canvas.edges.some(function (e) { return e.from.node === outPin.node && e.from.port === outPin.port && e.to.node === inPin.node && e.to.port === inPin.port; });
+          if (dup) { setNote('已存在相同连线'); return; }
+          var snap = snapshotEdges();
+          runCanvasEdit({ type: 'add-edge', from: { node: outPin.node, port: outPin.port }, to: { node: inPin.node, port: inPin.port } },
+            '已添加连线 ' + outPin.node + '.' + outPin.port + ' → ' + inPin.node + '.' + inPin.port + '（草稿）', snap);
+        }
+        function pinClick(ev, node, p) {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (!editing || editBusyRef.current) return;
+          var anchor = anchorFromPin(node.id, p.name, p.dir);
+          if (!anchor) return;
+          var pending = wirePendingRef.current;
+          if (pending) {
+            if (pending.node === anchor.node && pending.port === anchor.port && pending.dir === anchor.dir) {
+              wirePendingRef.current = null; setWireDraft(null); setNote('已取消起点选择'); return;
+            }
+            wirePendingRef.current = null;
+            setWireDraft(null);
+            connectPins(pending, anchor);
+            return;
+          }
+          wirePendingRef.current = anchor;
+          setWireDraft(null);
+          setSelection(null);
+          setNote('已选起点 ' + anchor.node + '.' + anchor.port + '，点击目标引脚完成连线（点空白取消）');
+        }
+        function pinDown(ev, node, p) {
+          if (!editing) return;
+          ev.stopPropagation();
+          if (ev.button !== 0) return;
+          var anchor = anchorFromPin(node.id, p.name, p.dir);
+          if (!anchor) return;
+          wireRef.current = { anchor: anchor, sx: ev.clientX, sy: ev.clientY, moved: false };
+          setSelection(null);
+        }
+        function pinMove(ev) {
+          var wr = wireRef.current;
+          if (!editing || !wr) return;
+          if (Math.abs(ev.clientX - wr.sx) + Math.abs(ev.clientY - wr.sy) > 4) wr.moved = true;
+          if (!wr.moved) return;
+          var w = clientToWorld(ev);
+          setWireDraft({ anchor: wr.anchor, x: w.x, y: w.y });
+        }
+        function pinUp(ev) {
+          var wr = wireRef.current;
+          if (!wr) return;
+          wireRef.current = null;
+          if (wr.moved) {
+            var el = null;
+            try { el = ev.currentTarget.ownerDocument.elementFromPoint(ev.clientX, ev.clientY); } catch (e) { el = null; }
+            var hit = el && el.closest ? el.closest('[data-pin-node]') : null;
+            setWireDraft(null);
+            if (hit) {
+              var b = { node: hit.getAttribute('data-pin-node'), port: hit.getAttribute('data-pin-port'), dir: hit.getAttribute('data-pin-dir') };
+              connectPins(wr.anchor, b);
+            } else setNote('未落在引脚上，连线取消');
+          }
+        }
+        function removeSelectedEdge(edgeId) {
+          runCanvasEdit({ type: 'remove-edge', edgeId: edgeId }, '已删除连线 ' + edgeId + '（草稿）', snapshotEdges());
+          setSelection(null);
+        }
+        function doUndo() {
+          if (!canvas || editBusyRef.current || undoRef.current.length === 0) return;
+          var prev = undoRef.current[undoRef.current.length - 1];
+          var current = snapshotEdges();
+          editBusyRef.current = true;
+          api(API.canvasEdit, { template: templateId, op: { type: 'set-edges', edges: prev } }).then(function (res) {
+            editBusyRef.current = false;
+            if (!res || res.ok === false) { setNote('撤销失败：' + (res && res.errors && res.errors[0] ? res.errors[0].message : '未知错误')); return; }
+            undoRef.current.pop();
+            redoRef.current.push(current);
+            if (res.canvas) setCanvas(res.canvas);
+            if (res.draftMeta) setDraftMeta(res.draftMeta);
+            bumpHistory();
+            setSelection(null);
+            setNote('已撤销');
+          }, function (e) { editBusyRef.current = false; setNote('撤销失败：' + errText(e)); });
+        }
+        function doRedo() {
+          if (!canvas || editBusyRef.current || redoRef.current.length === 0) return;
+          var next = redoRef.current[redoRef.current.length - 1];
+          var current = snapshotEdges();
+          editBusyRef.current = true;
+          api(API.canvasEdit, { template: templateId, op: { type: 'set-edges', edges: next } }).then(function (res) {
+            editBusyRef.current = false;
+            if (!res || res.ok === false) { setNote('重做失败：' + (res && res.errors && res.errors[0] ? res.errors[0].message : '未知错误')); return; }
+            redoRef.current.pop();
+            undoRef.current.push(current);
+            if (res.canvas) setCanvas(res.canvas);
+            if (res.draftMeta) setDraftMeta(res.draftMeta);
+            bumpHistory();
+            setSelection(null);
+            setNote('已重做');
+          }, function (e) { editBusyRef.current = false; setNote('重做失败：' + errText(e)); });
+        }
+        function resetDraft() {
+          if (!canvas || editBusyRef.current) return;
+          editBusyRef.current = true;
+          api(API.canvasEdit, { template: templateId, op: { type: 'reset' } }).then(function (res) {
+            editBusyRef.current = false;
+            if (!res || res.ok === false) { setNote('恢复模板失败：' + (res && res.errors && res.errors[0] ? res.errors[0].message : '未知错误')); return; }
+            undoRef.current = [];
+            redoRef.current = [];
+            bumpHistory();
+            positionsRef.current = {};
+            setPositions({});
+            setSelection(null);
+            setWireDraft(null);
+            wirePendingRef.current = null;
+            setDraftMeta(res.draftMeta || null);
+            setCanvas(res.canvas);
+            setView(startView(res.canvas));
+            setNote('已恢复模板（草稿已清除）');
+          }, function (e) { editBusyRef.current = false; setNote('恢复模板失败：' + errText(e)); });
+        }
+        function toggleEditing() {
+          var nextVal = !editing;
+          setEditing(nextVal);
+          setWireDraft(null);
+          wirePendingRef.current = null;
+          wireRef.current = null;
+          setNote(nextVal ? '编辑连线：拖动输出引脚到输入引脚，或点选两个引脚；选中连线后可删除' : '已退出连线编辑（草稿保留）');
+        }
+
         function onSvgPointerDown(ev) {
           if (ev.button !== 0) return;
+          if (wirePendingRef.current) {
+            wirePendingRef.current = null;
+            setWireDraft(null);
+            setNote('已取消连线起点');
+            return;
+          }
           try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
           panRef.current = { sx: ev.clientX, sy: ev.clientY, vx: view.x, vy: view.y };
           setPanning(true);
           setSelection(null);
         }
         function onSvgPointerMove(ev) {
+          if (wirePendingRef.current && !panRef.current && !dragRef.current) {
+            var w = clientToWorld(ev);
+            setWireDraft({ anchor: wirePendingRef.current, x: w.x, y: w.y });
+            return;
+          }
           var p = panRef.current;
           if (!p) return;
           setView(function (v) { return { x: p.vx + (ev.clientX - p.sx), y: p.vy + (ev.clientY - p.sy), k: v.k }; });
@@ -1345,6 +1583,9 @@
               h('dt', null, 'label'), h('dd', null, edge.label || '—')
             ),
             h('p', { className: 'sp-cv-hint' }, edge.variant === 'branch' ? '分支边（control / 橙色虚线）：来自分支节点的控制输出，按条件选择走哪条边；标签贴在出口第一段直线。' : edge.variant === 'loop' ? '循环回边（loop / 红色长虚线）：回到 loop 控制器，受终止条件 / 最大迭代 / 预算约束。' : '数据边：按源端口类型着色（string 绿 / boolean 蓝 / number 琥珀 / array 青粗 / object 紫 / any 灰），沿正交通道避障走线。'),
+            editing ? h('div', { style: { margin: '8px 0' } },
+              h('button', { type: 'button', className: 'sp-btn sp-cv-del-btn', onClick: function () { removeSelectedEdge(edge.id); } }, '删除此连线')
+            ) : null,
             rawBlock(edge.raw)
           );
         }
@@ -1395,7 +1636,7 @@
 
         var style = h('style', { key: 'sp-cv-style' }, CSS + '\n' + CANVAS_CSS);
         var header = h('div', { className: 'sp-cv-header' },
-          h('h2', { className: 'sp-cv-title' }, 'dsh-spinner 编排画布', h('span', { className: 'sp-pill' }, '只读')),
+          h('h2', { className: 'sp-cv-title' }, 'dsh-spinner 编排画布', h('span', { className: 'sp-pill' + (editing ? ' accent' : '') }, editing ? '连线编辑' : '只读'), draftMeta && draftMeta.exists ? h('span', { className: 'sp-pill accent', title: draftMeta.updatedAt ? '草稿保存于 ' + draftMeta.updatedAt : '' }, '草稿') : null),
           h('select', {
             className: 'sp-select sp-cv-select', 'aria-label': '选择 IR 模板', value: templateId, disabled: loading,
             onChange: function (ev) { setTemplateId(ev.target.value); }
@@ -1405,6 +1646,10 @@
           canvas ? h('span', { className: 'sp-small sp-mono', title: canvas.contractHash || '' }, fmtHash(canvas.contractHash)) : null,
           h('span', { className: 'sp-cv-spacer' }),
           note ? h('span', { className: 'sp-small' }, note) : null,
+          h('button', { type: 'button', className: 'sp-btn' + (editing ? ' sp-cv-active' : ''), disabled: loading, title: '进入/退出连线编辑（只保存到草稿，不改模板文件）', onClick: toggleEditing }, editing ? '完成编辑' : '编辑连线'),
+          editing ? h('button', { type: 'button', className: 'sp-btn', disabled: undoRef.current.length === 0 || editBusyRef.current, title: '撤销上一条连线修改', onClick: doUndo }, '撤销') : null,
+          editing ? h('button', { type: 'button', className: 'sp-btn', disabled: redoRef.current.length === 0 || editBusyRef.current, title: '重做被撤销的连线修改', onClick: doRedo }, '重做') : null,
+          editing ? h('button', { type: 'button', className: 'sp-btn', disabled: !(draftMeta && draftMeta.exists) || editBusyRef.current, title: '丢弃本模板的连线草稿，恢复内置模板', onClick: resetDraft }, '恢复模板') : null,
           h('button', { type: 'button', className: 'sp-btn', disabled: loading, onClick: function () { loadCanvas(templateId); } }, loading ? '加载中…' : '刷新')
         );
 
@@ -1414,7 +1659,7 @@
         var edgesView = [];
         var edgeLabels = [];
         var miniNodes = [];
-        if (canvas) {
+        if (canvas && !miniCollapsed) {
           nodesView = canvas.nodes.map(function (n) { return positions[n.id] ? Object.assign({}, n, positions[n.id]) : n; });
           nodesView.forEach(function (n) { nodeMap[n.id] = n; });
           routes = cvRouteAllEdges(nodesView, canvas.edges);
@@ -1462,9 +1707,11 @@
             var labelPoint = r.labelPoint || (edge.variant === 'branch' || edge.variant === 'loop' ? cvChooseLabelPoint(r.points, edge.variant) : null);
             var labelNode = null;
             if ((edge.variant === 'branch' || edge.variant === 'loop') && edge.label && labelPoint) {
-              var txt = canvasTruncate(edge.label, 34);
-              var lw = Math.max(24, txt.length * 5.9 + 12);
+              // 列间距只有 112px：标签只画紧凑形式（≤16 字符，约 100px 内），完整条件放 <title> 悬停查看，避免压在节点上。
+              var txt = canvasTruncate(edge.label, 16);
+              var lw = Math.max(20, txt.length * 5.8 + 10);
               labelNode = h('g', { key: 'lab', className: 'sp-cv-edge-label-group' + (dim ? ' dim' : ''), pointerEvents: 'none' },
+                h('title', null, edge.label),
                 h('rect', { x: labelPoint.x - lw / 2, y: labelPoint.y - 8, width: lw, height: 16, rx: 4, className: 'sp-cv-edge-label-bg' }),
                 h('text', { x: labelPoint.x, y: labelPoint.y + 3.2, textAnchor: 'middle', className: 'sp-cv-edge-label' }, txt)
               );
@@ -1494,10 +1741,28 @@
           var badges = (node.badges || []).map(function (b) { return b.id === 'judge' ? '★ judge' : (b.id === 'loop' ? '↺ ' + b.label : b.label); });
           var badgeText = badges.length ? badges.join(' · ') : (node.inputs.length + ' in · ' + node.outputs.length + ' out');
           var pins = node.pins || [];
-          var pinEls = pins.map(function (p) {
-            return h('circle', { key: (p.dir || 'in') + '-' + p.name, cx: p.x, cy: p.y, r: p.dir === 'out' ? 3.4 : 3.1, fill: p.color || '#64748b', className: 'sp-cv-pin ' + (p.dir || 'in') },
+          var wireAnchor = wireDraft ? wireDraft.anchor : wirePendingRef.current;
+          var candMap = editing && wireAnchor ? candidateTargets(wireAnchor.dir) : {};
+          var pinEls = [];
+          pins.forEach(function (p) {
+            var isAnchor = !!(editing && wireAnchor && wireAnchor.node === node.id && wireAnchor.port === p.name && wireAnchor.dir === p.dir);
+            var isCand = !!(editing && wireAnchor && candMap[node.id + '\u0000' + p.name]);
+            pinEls.push(h('circle', { key: (p.dir || 'in') + '-' + p.name, cx: p.x, cy: p.y, r: p.dir === 'out' ? 3.4 : 3.1, fill: p.color || '#64748b', className: 'sp-cv-pin ' + (p.dir || 'in') },
               h('title', null, (p.dir === 'out' ? '输出 ' : '输入 ') + p.name + ' : ' + p.type + (p.sideLabel ? ' · ' + p.sideLabel + '侧' : ''))
-            );
+            ));
+            if (isAnchor) pinEls.push(h('circle', { key: 'ring-' + p.name, cx: p.x, cy: p.y, r: 7.5, className: 'sp-cv-pin-ring' }));
+            if (isCand) pinEls.push(h('circle', { key: 'cand-' + p.name, cx: p.x, cy: p.y, r: 6.5, className: 'sp-cv-pin-cand' }));
+            if (editing) {
+              pinEls.push(h('circle', {
+                key: 'hit-' + (p.dir || 'in') + '-' + p.name, cx: p.x, cy: p.y, r: 10.5, className: 'sp-cv-pin-hit',
+                'data-pin-node': node.id, 'data-pin-port': p.name, 'data-pin-dir': p.dir,
+                onPointerDown: function (ev) { pinDown(ev, node, p); },
+                onPointerMove: function (ev) { pinMove(ev); },
+                onPointerUp: function (ev) { pinUp(ev); },
+                onPointerCancel: function () { wireRef.current = null; setWireDraft(null); },
+                onClick: function (ev) { pinClick(ev, node, p); }
+              }));
+            }
           });
           var textCls = '';
           return h('g', {
@@ -1555,6 +1820,12 @@
         }
 
         var miniMap = null;
+        var wirePreview = null;
+        if (editing && wireDraft && wireDraft.anchor) {
+          var wa = wireDraft.anchor;
+          var dprev = 'M ' + wa.x + ' ' + wa.y + ' L ' + wireDraft.x + ' ' + wa.y + ' L ' + wireDraft.x + ' ' + wireDraft.y;
+          wirePreview = h('path', { className: 'sp-cv-wire-preview', d: dprev });
+        }
         if (canvas) {
           var mb = canvas.bounds;
           var vpNow = vpRef.current;
@@ -1597,6 +1868,7 @@
           h('button', { type: 'button', className: 'sp-btn', title: '放大', onClick: function () { zoomBy(1.2); } }, '+'),
           h('button', { type: 'button', className: 'sp-btn', title: '适应视图（总览）', onClick: doFit }, '适应'),
           h('button', { type: 'button', className: 'sp-btn', title: '回到 100%', onClick: function () { zoomTo(1); } }, '100%'),
+          h('button', { type: 'button', className: 'sp-btn' + (!miniCollapsed ? ' sp-cv-active' : ''), title: '显示/隐藏右上角缩略图（避免挡住引脚）', onClick: function () { setMiniCollapsed(function (v) { return !v; }); } }, '全景'),
           h('button', { type: 'button', className: 'sp-btn', title: '清除保存的坐标并回到单轴自动分层', onClick: resetLayout }, '整理')
         ) : null;
 
@@ -1611,6 +1883,12 @@
                 h('button', { type: 'button', className: 'sp-btn', onClick: function () { loadCanvas(templateId); } }, '重试')
               ) : null,
               svg,
+              editing ? h('div', { className: 'sp-cv-edit-hint' },
+                wirePendingRef.current || (wireDraft && wireDraft.anchor) ? (function () { var wa2 = wireDraft && wireDraft.anchor ? wireDraft.anchor : wirePendingRef.current; return '已选起点 ' + wa2.node + '.' + wa2.port + ' → 点击或拖到' + (wa2.dir === 'out' ? '输入' : '输出') + '引脚；点空白取消'; })() : '编辑连线：拖输出引脚到输入引脚（或依次点两个引脚）；选中连线可删除；草稿自动保存'
+              ) : null,
+              wirePreview ? h('svg', { className: 'sp-cv-svg', style: { position: 'absolute', inset: 0, pointerEvents: 'none' }, 'aria-hidden': 'true' },
+                h('g', { transform: 'translate(' + view.x + ' ' + view.y + ') scale(' + view.k + ')' }, wirePreview)
+              ) : null,
               legend,
               zoomBox,
               miniMap

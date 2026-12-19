@@ -158,7 +158,9 @@ export function pinAnchor(shape, w, h, side, t) {
 // 正交避障布线（稀疏栅格 Dijkstra，带转弯代价；无随机）
 // ---------------------------------------------------------------------------
 
-export const ROUTE_STUB = 28;
+// stub 必须长于「形状轮廓到外接矩形 + 安全边距」的最大内缩：六边形左右斜边最大内缩 34px + pad 10px → 44px。
+// 旧值 28 会让六边形侧边引脚的法线起点落在障碍内，Dijkstra 走不通 → 全部退化成穿过节点的兜底折线（渲染看起来在乱绕）。
+export const ROUTE_STUB = 48;
 export const ROUTE_PAD = 10;
 export const ROUTE_BEND_COST = 26;
 const MIN_FALLBACK = 0.5;

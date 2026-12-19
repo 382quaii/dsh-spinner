@@ -16,7 +16,10 @@ import {
   readCanvasLayouts,
   writeCanvasLayouts,
   sanitizeLayoutPositions,
-  preferencesFile
+  preferencesFile,
+  canvasDraftsFile,
+  readCanvasDrafts,
+  writeCanvasDrafts
 } from "../src/dsh/preferences.js";
 import { SPINNER_API, buildCanvas, createSpinnerApi, createSpinnerRoutes } from "../src/dsh/ui.js";
 
@@ -162,6 +165,11 @@ test("画布模型 v2：feature-slice 单轴列布局 / 四向引脚 / 矢量形
   }
   assert.ok(branchEdge.labelPoint && Number.isFinite(branchEdge.labelPoint.x));
   assert.equal(dataEdge.labelPoint, null);
+  // 回归：六边形侧边引脚内缩 34px，stub 必须越过外接矩形 + 10px 安全边距再进入通道；
+  // 否则路由退化成穿过节点的兜底折线（旧渲染里看起来「乱绕」的根因）。
+  const rcNode = nodeById(m, "route_contract");
+  assert.ok(branchEdge.route[1].x >= rcNode.x + rcNode.width + 10, "分支右引脚 stub 必须先走出六边形障碍盒");
+  assert.ok(branchEdge.route.slice(1, -1).every((p) => !(p.x > rcNode.x && p.x < rcNode.x + rcNode.width && p.y > rcNode.y && p.y < rcNode.y + rcNode.height)), "中间路径点不得穿过节点内部（起止引脚在轮廓上除外）");
   assert.ok(m.bounds.width > 0 && m.bounds.height > 0);
   assert.ok(m.bounds.minX < 0 && m.bounds.minY < 0, "bounds 含 padding");
   assert.equal(m.savedLayoutUsed, false);
@@ -401,4 +409,86 @@ test("Client：conversation.view 注册「画布」标签（id spinner-canvas / 
   assert.equal(typeof cv.component, "function");
   const st = regs.find((r) => r.meta.name === "settings.section");
   assert.ok(st && st.meta.id === "spinner-settings");
+});
+
+test("P5c 连线草稿：add-edge / remove-edge / set-edges 撤销 / reset 与损坏回退", () => {
+  const dir = tmpDir();
+  try {
+    const templateBefore = fs.readFileSync(path.join(root, "templates", "feature-slice.json"), "utf8");
+    const api = createSpinnerApi({
+      preferencesFile: path.join(dir, "preferences.json"),
+      layoutsFile: path.join(dir, "canvas-layouts.json"),
+      draftsFile: path.join(dir, "canvas-drafts.json")
+    });
+    const first = api.canvas({ template: "feature-slice" });
+    assert.equal(first.draftMeta.exists, false);
+    assert.equal(first.canvas.edges.length, 25);
+    assert.equal(api.canvas({ template: "feature-slice", op: {} }).canvas.edges.length, 25);
+
+    const added = api.editCanvas({ template: "feature-slice", op: { type: "add-edge", from: { node: "clarify", port: "open_questions" }, to: { node: "implement", port: "requirements" } } });
+    assert.equal(added.ok, true);
+    assert.equal(added.edit.edgeId, "e-ui-1");
+    assert.equal(added.canvas.edges.length, 26);
+    assert.equal(added.draftMeta.exists, true);
+    const newEdge = added.canvas.edges.find((e) => e.id === "e-ui-1");
+    assert.equal(newEdge.kind, "data");
+    assert.equal(newEdge.raw.data.type, "array");
+    assert.equal(newEdge.from.node, "clarify");
+    assert.equal(newEdge.from.port, "open_questions");
+    const reread = api.canvas({ template: "feature-slice" });
+    assert.equal(reread.draftMeta.exists, true);
+    assert.equal(reread.canvas.edges.length, 26);
+    assert.equal(fs.readFileSync(path.join(root, "templates", "feature-slice.json"), "utf8"), templateBefore, "模板文件不得被修改");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "canvas-drafts.json"), "utf8")).drafts["feature-slice"].ir.edges.length, 26);
+    assert.equal(fs.readdirSync(dir).filter((f) => f.endsWith(".tmp")).length, 0);
+
+    // 分支输出 → control 边；重复、自连、坏端口、坏节点都被拒绝。
+    const ctrl = api.editCanvas({ template: "feature-slice", op: { type: "add-edge", from: { node: "route_contract", port: "ready" }, to: { node: "verify_none", port: "x" } } });
+    assert.equal(ctrl.ok, false);
+    assert.equal(ctrl.errors[0].code, "SPINNER_E_EDIT");
+    const dup = api.editCanvas({ template: "feature-slice", op: { type: "add-edge", from: { node: "start", port: "request" }, to: { node: "clarify", port: "request" } } });
+    assert.equal(dup.ok, false);
+    assert.match(dup.errors[0].message, /已存在相同连线/);
+    assert.equal(api.editCanvas({ template: "feature-slice", op: { type: "add-edge", from: { node: "start", port: "request" }, to: { node: "start", port: "request" } } }).ok, false);
+    assert.equal(api.editCanvas({ template: "feature-slice", op: { type: "add-edge", from: { node: "start", port: "nope" }, to: { node: "clarify", port: "request" } } }).ok, false);
+    assert.equal(api.editCanvas({ template: "feature-slice", op: { type: "add-edge", from: { node: "start", port: "request" }, to: { node: "clarify", port: "nope" } } }).ok, false);
+    assert.equal(api.editCanvas({ template: "feature-slice", op: { type: "bogus" } }).ok, false);
+    assert.equal(api.editCanvas({ template: "nope", op: { type: "reset" } }).ok, false);
+
+    const beforeRemove = added.canvas.edges.map((e) => e.raw);
+    const removed = api.editCanvas({ template: "feature-slice", op: { type: "remove-edge", edgeId: "e-start-clarify" } });
+    assert.equal(removed.ok, true);
+    assert.equal(removed.canvas.edges.length, 25);
+    assert.equal(removed.canvas.edges.some((e) => e.id === "e-start-clarify"), false);
+    assert.equal(api.editCanvas({ template: "feature-slice", op: { type: "remove-edge", edgeId: "nope" } }).ok, false);
+    // 撤销：set-edges 恢复完整快照（含视图重建）
+    const undone = api.editCanvas({ template: "feature-slice", op: { type: "set-edges", edges: beforeRemove } });
+    assert.equal(undone.ok, true);
+    assert.equal(undone.canvas.edges.length, 26);
+    assert.ok(undone.canvas.edges.some((e) => e.id === "e-start-clarify"));
+    assert.equal(api.editCanvas({ template: "feature-slice", op: { type: "set-edges", edges: [{ id: "bad" }] } }).ok, false);
+    // 恢复模板：清空草稿，回到 25 条原始边
+    const reset = api.editCanvas({ template: "feature-slice", op: { type: "reset" } });
+    assert.equal(reset.ok, true);
+    assert.equal(reset.draftMeta.exists, false);
+    assert.equal(reset.canvas.edges.length, 25);
+    assert.equal(api.canvas({ template: "feature-slice" }).draftMeta.exists, false);
+
+    // 存储：路径、原子写、损坏回退
+    const env = { DSH_HOME: path.join("C:", "custom-dsh") };
+    assert.equal(canvasDraftsFile(env), path.join("C:", "custom-dsh", "storages", "dsh-spinner", "canvas-drafts.json"));
+    const df = path.join(dir, "x", "canvas-drafts.json");
+    const empty = readCanvasDrafts(df);
+    assert.deepEqual({ exists: empty.exists, error: empty.error, drafts: empty.drafts }, { exists: false, error: null, drafts: {} });
+    writeCanvasDrafts(df, { "feature-slice": { ir: { nodes: [], edges: [] }, updatedAt: "2026-12-19T00:00:00.000Z" } });
+    assert.equal(readCanvasDrafts(df).drafts["feature-slice"].updatedAt, "2026-12-19T00:00:00.000Z");
+    assert.deepEqual(fs.readdirSync(path.dirname(df)), ["canvas-drafts.json"]);
+    fs.writeFileSync(df, "{broken", "utf8");
+    const corrupt = readCanvasDrafts(df);
+    assert.deepEqual(corrupt.drafts, {});
+    assert.match(corrupt.error, /连线草稿文件已损坏/);
+    assert.equal(readCanvasDrafts(path.join(dir, "x", "canvas-drafts.json")).exists, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -13,7 +13,7 @@ import { contractHash } from "../../packages/forge-authoring/contract.js";
 import { BUILTIN_DIALECT_IDS, loadDialects } from "../../packages/forge-authoring/dialects/index.js";
 import { loadCustomDialects, defaultCustomDialectDir } from "../../packages/forge-authoring/dialect-loader.js";
 import { ORG_PATTERNS } from "../../packages/forge-org/index.js";
-import { buildCanvasModel } from "../../packages/forge-canvas/index.js";
+import { buildCanvasModel, portListFromSchema } from "../../packages/forge-canvas/index.js";
 import {
   STARTER_TEMPLATE_IDS,
   DEFAULT_PREFERENCES,
@@ -25,7 +25,10 @@ import {
   canvasLayoutsFile,
   readCanvasLayouts,
   writeCanvasLayouts,
-  sanitizeLayoutPositions
+  sanitizeLayoutPositions,
+  canvasDraftsFile,
+  readCanvasDrafts,
+  writeCanvasDrafts
 } from "./preferences.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -39,7 +42,8 @@ export const SPINNER_API = Object.freeze({
   preferences: "/api/spinner/preferences",
   preview: "/api/spinner/preview",
   canvas: "/api/spinner/canvas",
-  canvasLayout: "/api/spinner/canvas-layout"
+  canvasLayout: "/api/spinner/canvas-layout",
+  canvasEdit: "/api/spinner/canvas-edit"
 });
 
 /** 五种 org 模式的说明元数据（展示用；真实构造在 forge-org/patterns.js）。 */
@@ -60,7 +64,7 @@ export const SPINNER_CAPABILITIES = Object.freeze([
   { id: "p3b", title: "八内置方言 · 自定义方言", detail: "deepseek / claude / gpt / gemini / kimi / qwen / grok / generic + 自定义方言目录加载" },
   { id: "p3c/p3d", title: "org 层五模式 · council-v1", detail: "flat / phased / pair / editor-review / council；裁判独立、返工升级、干预审计、权重计票" },
   { id: "p4", title: "设置页 · 工作台预览 · 偏好", detail: "设置页：概览 / 工作台（模板投影与提示词预览）/ 偏好设置 / 方言 / 模板 / 组织模式" },
-  { id: "p5", title: "只读可视化画布", detail: "会话顶部「画布」标签：分层布局、拖拽/平移/缩放、节点与边的检查面板、校验锚点、布局持久化；不改 IR" }
+  { id: "p5", title: "可视化画布 · 连线编辑", detail: "会话顶部「画布」标签：单轴 IDE 式分层、四向引脚、矢量形状、彩色正交导线、缩略图/图例筛选；P5c 连线草稿：引脚拖拽/点选增删连线、实时校验、撤销重做、恢复模板；模板文件不被覆盖" }
 ]);
 
 function diag(code, pathStr, message, extra = {}) {
@@ -260,6 +264,7 @@ export function createSpinnerApi(options = {}) {
   const templatesDir = options.templatesDir ?? DEFAULT_TEMPLATES_DIR;
   const file = options.preferencesFile ?? preferencesFile(options.env ?? process.env);
   const layoutsFile = options.layoutsFile ?? canvasLayoutsFile(options.env ?? process.env);
+  const draftsFile = options.draftsFile ?? canvasDraftsFile(options.env ?? process.env);
 
   function updatePreferences(patch) {
     const check = validatePreferencesPatch(patch);
@@ -287,14 +292,117 @@ export function createSpinnerApi(options = {}) {
     if (typeof template !== "string" || !STARTER_TEMPLATE_IDS.includes(template)) {
       return { ok: false, errors: [diag("SPINNER_E_INPUT", "template", `未知的内置模板 "${String(template)}"；可用：${STARTER_TEMPLATE_IDS.join(" / ")}`)] };
     }
-    const loaded = loadTemplateIr(templatesDir, template);
-    if (!loaded.ok) return { ok: false, errors: loaded.errors };
+    const loadedTemplate = loadTemplateIr(templatesDir, template);
+    if (!loadedTemplate.ok) return { ok: false, errors: loadedTemplate.errors };
+    const draftsRead = readCanvasDrafts(draftsFile);
+    const draft = draftsRead.drafts[template];
+    let ir = loadedTemplate.ir;
+    let draftMeta = { exists: false, updatedAt: null, source: "template", error: draftsRead.error };
+    if (draft && draft.ir) {
+      ir = draft.ir;
+      draftMeta = { exists: true, updatedAt: draft.updatedAt ?? null, source: "draft", error: draftsRead.error };
+    }
     const saved = readCanvasLayouts(layoutsFile);
-    const model = buildCanvasModel(loaded.ir, { layout: saved.layouts[template], templateId: template });
+    const model = buildCanvasModel(ir, { layout: saved.layouts[template], templateId: template });
     return {
       ok: true,
       canvas: model,
+      draftMeta,
       layoutMeta: { template, file: layoutsFile, exists: saved.exists, error: saved.error, hasSavedLayout: Boolean(saved.layouts[template]) }
+    };
+  }
+
+  /** P5c：编辑连线草稿（add-edge / remove-edge / set-edges 撤销用 / reset 恢复模板）。只写 canvas-drafts.json，绝不改 templates/*.json。 */
+  function editCanvas(body = {}) {
+    const template = body?.template;
+    const badTemplate = { ok: false, errors: [diag("SPINNER_E_INPUT", "template", `未知的内置模板 "${String(template)}"；可用：${STARTER_TEMPLATE_IDS.join(" / ")}`)] };
+    if (typeof template !== "string" || !STARTER_TEMPLATE_IDS.includes(template)) return badTemplate;
+    const op = body?.op;
+    const editErr = (path, message) => ({ ok: false, errors: [diag("SPINNER_E_EDIT", path, message)] });
+    if (!op || typeof op !== "object" || Array.isArray(op)) return editErr("op", "op 必须是 {type:'add-edge'|'remove-edge'|'set-edges'|'reset', ...}");
+    const templatesRead = loadTemplateIr(templatesDir, template);
+    if (!templatesRead.ok) return templatesRead;
+    const draftsRead = readCanvasDrafts(draftsFile);
+    const all = { ...draftsRead.drafts };
+    const savedLayouts = readCanvasLayouts(layoutsFile).layouts;
+    const freshModel = () => buildCanvasModel(templatesRead.ir, { layout: savedLayouts[template], templateId: template });
+    if (op.type === "reset") {
+      delete all[template];
+      try {
+        writeCanvasDrafts(draftsFile, all);
+      } catch (e) {
+        return { ok: false, errors: [diag("SPINNER_E_DRAFT_IO", "draft", `清除连线草稿失败：${e?.message ?? e}`)] };
+      }
+      return { ok: true, canvas: freshModel(), draftMeta: { exists: false, updatedAt: null, source: "template", error: null }, edit: { type: "reset" } };
+    }
+    const baseDraft = draftsRead.drafts[template];
+    const ir = baseDraft && baseDraft.ir ? JSON.parse(JSON.stringify(baseDraft.ir)) : JSON.parse(JSON.stringify(templatesRead.ir));
+    if (!Array.isArray(ir.edges)) ir.edges = [];
+    let edit = { type: op.type };
+    if (op.type === "add-edge") {
+      const from = op.from;
+      const to = op.to;
+      if (!from || !to || typeof from.node !== "string" || typeof from.port !== "string" || typeof to.node !== "string" || typeof to.port !== "string") return editErr("op", "add-edge 需要 from:{node,port} 与 to:{node,port}");
+      const src = ir.nodes.find((n) => n.id === from.node);
+      const dst = ir.nodes.find((n) => n.id === to.node);
+      if (!src) return editErr("from.node", `源节点 "${from.node}" 不存在`);
+      if (!dst) return editErr("to.node", `目标节点 "${to.node}" 不存在`);
+      if (src.id === dst.id) return editErr("to.node", "不能把连线连到同一节点");
+      const outPort = portListFromSchema(src.schema?.output).find((p) => p.name === from.port);
+      const inPort = portListFromSchema(dst.schema?.input).find((p) => p.name === to.port);
+      if (!outPort) return editErr("from.port", `源节点 "${from.node}" 没有输出端口 "${from.port}"`);
+      if (!inPort) return editErr("to.port", `目标节点 "${to.node}" 没有输入端口 "${to.port}"`);
+      if (ir.edges.some((e) => e.from?.node === from.node && e.from?.port === from.port && e.to?.node === to.node && e.to?.port === to.port)) {
+        return editErr("op", `已存在相同连线 ${from.node}.${from.port} → ${to.node}.${to.port}`);
+      }
+      const usedIds = new Set(ir.edges.map((e) => e.id));
+      let n = 1;
+      while (usedIds.has(`e-ui-${n}`)) n += 1;
+      const id = `e-ui-${n}`;
+      const isControl = src.kind === "branch";
+      const edge = {
+        id,
+        from: { node: from.node, port: from.port },
+        to: { node: to.node, port: to.port },
+        kind: isControl ? "control" : "data",
+        data: { type: isControl ? "control" : (outPort.type || "any") }
+      };
+      ir.edges.push(edge);
+      edit = { type: "add-edge", edgeId: id, edge };
+    } else if (op.type === "remove-edge") {
+      if (typeof op.edgeId !== "string") return editErr("edgeId", "remove-edge 需要 edgeId 字符串");
+      const idx = ir.edges.findIndex((e) => e.id === op.edgeId);
+      if (idx < 0) return editErr("edgeId", `连线 "${op.edgeId}" 不存在`);
+      const removed = ir.edges.splice(idx, 1)[0];
+      edit = { type: "remove-edge", edgeId: op.edgeId, removed };
+    } else if (op.type === "set-edges") {
+      if (!Array.isArray(op.edges)) return editErr("edges", "set-edges 需要 edges 数组");
+      const ids = new Set();
+      for (const e of op.edges) {
+        if (!e || typeof e !== "object" || Array.isArray(e) || typeof e.id !== "string" || !e.id) return editErr("edges", "每条边必须是带非空 id 的对象");
+        if (ids.has(e.id)) return editErr("edges", `边 id 重复：${e.id}`);
+        ids.add(e.id);
+        if (!e.from || !e.to || typeof e.from.node !== "string" || typeof e.to.node !== "string" || typeof e.from.port !== "string" || typeof e.to.port !== "string") return editErr("edges", `边 ${e.id} 缺少 from/to 端口`);
+        if (typeof e.kind !== "string" || !e.data || typeof e.data.type !== "string" || !e.data.type) return editErr("edges", `边 ${e.id} 必须声明 kind 与 data.type`);
+      }
+      ir.edges = JSON.parse(JSON.stringify(op.edges));
+      edit = { type: "set-edges", count: ir.edges.length };
+    } else {
+      return editErr("op.type", `未知编辑操作 "${String(op.type)}"；支持 add-edge / remove-edge / set-edges / reset`);
+    }
+    const stamp = new Date().toISOString();
+    all[template] = { ir, updatedAt: stamp };
+    try {
+      writeCanvasDrafts(draftsFile, all);
+    } catch (e) {
+      return { ok: false, errors: [diag("SPINNER_E_DRAFT_IO", "draft", `保存连线草稿失败：${e?.message ?? e}`)] };
+    }
+    const model = buildCanvasModel(ir, { layout: savedLayouts[template], templateId: template });
+    return {
+      ok: true,
+      canvas: model,
+      draftMeta: { exists: true, updatedAt: stamp, source: "draft", error: null },
+      edit
     };
   }
 
@@ -327,13 +435,15 @@ export function createSpinnerApi(options = {}) {
   return {
     preferenceFile: file,
     layoutsFile,
+    draftsFile,
     templatesDir,
     overview: () => buildOverview({ templatesDir, prefsFile: file }),
     updatePreferences,
     resetPreferences,
     preview: (params = {}) => buildPreview({ ...params, templatesDir }),
     canvas,
-    updateCanvasLayout
+    updateCanvasLayout,
+    editCanvas
   };
 }
 
@@ -404,13 +514,19 @@ export function createSpinnerRoutes(api) {
     if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, errors: [diag("SPINNER_E_INPUT", "", "请求体必须是 JSON 对象")] };
     return api.updateCanvasLayout(body);
   }, ["POST"]);
+  const canvasEdit = json(async (req) => {
+    const body = await readJsonBody(req);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, errors: [diag("SPINNER_E_INPUT", "", "请求体必须是 JSON 对象")] };
+    return api.editCanvas({ template: body.template, op: body.op });
+  }, ["POST"]);
 
   return [
     { kind: "exact", path: SPINNER_API.overview, handler: overview },
     { kind: "exact", path: SPINNER_API.preferences, handler: preferences },
     { kind: "exact", path: SPINNER_API.preview, handler: preview },
     { kind: "exact", path: SPINNER_API.canvas, handler: canvas },
-    { kind: "exact", path: SPINNER_API.canvasLayout, handler: canvasLayout }
+    { kind: "exact", path: SPINNER_API.canvasLayout, handler: canvasLayout },
+    { kind: "exact", path: SPINNER_API.canvasEdit, handler: canvasEdit }
   ];
 }
 

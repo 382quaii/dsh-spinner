@@ -988,3 +988,22 @@ DSH Desktop 中按 `Ctrl+,` 打开 **设置** → 左侧 **dsh-spinner**。分�
   - Host 路由更新后需用 `plugin_manager set_plugin include:spinner enabled false→true` 重新装载（无需重启 DSH）；客户端经 HMR 自动更新。
 - `test/p5.canvas.test.js`（8 项）：几何（六形状 path、四向引脚贴边、圆角折线）；v2 feature-slice 模型（单轴 11 列/不折行、形状映射、四向实际使用、分支出口侧、Top 输入、颜色/线宽/虚线、全部边正交路由与 labelPoint）；human_gate/loop/错误锚点；保存坐标覆盖/非法忽略/org 叠加且哈希不变；布局存储原子读写；buildCanvas 成功/错误；canvas API 保存/清除；Client 注册与清单。
 - 全套 **298 项：297 通过、1 既有沙箱跳过、0 失败**（P0 145 / P1 57 / P1.5 10 / P2 22 / P3a 20 / P3b 9 / P3c 11 / P3d 8 / P4 8 / P5 8）。
+
+---
+
+## P5c 追加（2026-12-19，v0.12.0）：编辑连线 + 路由/渲染修复
+
+- **渲染修复 1（根因）**：六边形左右引脚从外接矩形内缩最多 34px，旧的 stub=28px 使法线起点落在障碍盒（节点外扩 10px）内部，Dijkstra 走不通 → 路由退化成穿过节点的兜底折线（看起来乱绕/接错位置）。`ROUTE_STUB` 提到 48px（> 34+10），客户端 `CV_STUB` 同步；`e-route-ready-implement` 现在先走出六边形再进通道。
+- **渲染修复 2**：分支标签原来最长 34 字符会压到相邻节点；改为画布上只画 ≤16 字符紧凑标签（完整文字放 `<title>` 悬停），并加回归测试。
+- **P5c 编辑连线（草稿）**：
+  - 顶部「编辑连线」按钮进入编辑模式：标题 pill 变「连线编辑」+ 草稿时显示「草稿」；按钮组：完成编辑 / 撤销 / 重做 / 恢复模板 / 刷新。
+  - 画布上每个引脚（四向）增加透明命中区 r=10.5；编辑模式下可**点击输出引脚 → 点击输入引脚**（或拖拽输出到输入，双向均可）创建连线；候选目标引脚显示蓝色虚线环；已选起点显示蓝环 + 虚线预览；点空白取消。
+  - 选中连线 → Inspector 显示「删除此连线」红色按钮；自动按源节点类型生成 `kind`（branch→control，否则 data）与 `data.type`（control 或源端口类型），id 为不重复的 `e-ui-N`。
+  - 草稿存 `<DSH_HOME 或 ~/.dsh>/storages/dsh-spinner/canvas-drafts.json`（`{version:1, drafts:{templateId:{ir, updatedAt}}}`，原子写；**绝不改 templates/*.json**）；`/api/spinner/canvas` 优先返回草稿并带 `draftMeta`；新增 `POST /api/spinner/canvas-edit`：`op.type = add-edge | remove-edge | set-edges | reset`（set-edges 用于撤销/重做快照，reset 恢复模板）。非法/重复/自连/坏端口 → 400 `SPINNER_E_EDIT`；IO 失败 `SPINNER_E_DRAFT_IO`。
+  - 每次编辑返回完整新画布模型（包含 validateIR 实时 diagnostics）；校验错误的节点红边/「!」角标与 Inspector 诊断同步显示，编辑不因为校验失败而回滚（草稿可继续改）。
+  - 撤销/重做用边快照栈（最多 50 步，服务端 set-edges）；恢复模板清空草稿回到原始 25 条边。
+  - 缩略图会挡住编辑引脚：缩放条新增「全景」开关可收起/展开 minimap。
+  - 路由仍只读 IR 的静态视图；草稿不自动编译/执行，也不改契约哈希；要套用草稿需后续导出（P5c-2）。
+- **API/测试**：`SPINNER_API.canvasEdit='/api/spinner/canvas-edit'`，路由共 6 条；`test/p5.canvas.test.js` 新增 P5c 用例（草稿 add/remove/set-edges/reset、重复/自连/坏端口拒绝、模板文件不变、原子写/损坏回退），全套 **299 项：298 通过 + 1 既有沙箱跳过**；版本 `0.12.0`。
+- **实测（DSH Desktop）**：编辑模式出现「完成编辑 / 撤销 / 重做 / 恢复模板」；选中已有连线后 Inspector 出现「删除此连线」；点击 start 输出引脚后顶部提示「已选起点 start.request，点击目标引脚完成连线（点空白取消）」、画布出现虚线预览与候选输入引脚的蓝色虚线环；缩略图「全景」可收起。完整连线的 add/remove/undo 由 API 与单测覆盖。
+- **未做**：节点增删改、参数/条件编辑、导出草稿 IR/写回模板文件、真实运行；网格 polyomino 与网格吸附仍暂缓。

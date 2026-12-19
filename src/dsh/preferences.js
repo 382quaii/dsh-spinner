@@ -193,3 +193,64 @@ export function writeCanvasLayouts(file, layouts) {
   }
   return clean;
 }
+
+// ---------------------------------------------------------------------------
+// P5c：连线草稿（只保存用户编辑过的模板 IR 草稿，绝不覆盖 templates/*.json；可随时恢复模板）。
+// 文件：<DSH_HOME 或 ~/.dsh>/storages/dsh-spinner/canvas-drafts.json
+// ---------------------------------------------------------------------------
+
+export function canvasDraftsFile(env = process.env) {
+  return path.join(path.dirname(preferencesFile(env)), "canvas-drafts.json");
+}
+
+/** 读取连线草稿：{drafts:{templateId:{ir,updatedAt}}, exists, error}；损坏回退空。 */
+export function readCanvasDrafts(file) {
+  if (typeof file !== "string" || !file) return { drafts: {}, exists: false, error: null };
+  let text;
+  try {
+    if (!fs.existsSync(file)) return { drafts: {}, exists: false, error: null };
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return { drafts: {}, exists: false, error: `读取连线草稿失败：${e?.message ?? e}` };
+  }
+  try {
+    const raw = JSON.parse(text.replace(/^\uFEFF/, ""));
+    const drafts = {};
+    if (isPlainObject(raw?.drafts)) {
+      for (const [templateId, d] of Object.entries(raw.drafts)) {
+        if (typeof templateId !== "string" || !/^[A-Za-z0-9._-]{1,100}$/.test(templateId)) continue;
+        if (!isPlainObject(d) || !isPlainObject(d.ir) || !Array.isArray(d.ir.nodes) || !Array.isArray(d.ir.edges)) continue;
+        drafts[templateId] = {
+          ir: d.ir,
+          updatedAt: typeof d.updatedAt === "string" ? d.updatedAt : null
+        };
+      }
+    }
+    return { drafts, exists: true, error: null };
+  } catch (e) {
+    return { drafts: {}, exists: true, error: `连线草稿文件已损坏，已忽略：${e?.message ?? e}` };
+  }
+}
+
+/** 原子写连线草稿：{version:1, drafts:{templateId:{ir,updatedAt}}}。 */
+export function writeCanvasDrafts(file, drafts) {
+  if (typeof file !== "string" || !file) throw new Error("writeCanvasDrafts: 缺少目标文件路径");
+  const clean = {};
+  if (isPlainObject(drafts)) {
+    for (const [templateId, d] of Object.entries(drafts)) {
+      if (typeof templateId !== "string" || !/^[A-Za-z0-9._-]{1,100}$/.test(templateId)) continue;
+      if (!isPlainObject(d) || !isPlainObject(d.ir) || !Array.isArray(d.ir.nodes) || !Array.isArray(d.ir.edges)) continue;
+      clean[templateId] = { ir: d.ir, updatedAt: typeof d.updatedAt === "string" ? d.updatedAt : new Date().toISOString() };
+    }
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify({ version: 1, drafts: clean }, null, 2)}\n`, "utf8");
+  try {
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    throw e;
+  }
+  return clean;
+}
