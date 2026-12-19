@@ -280,7 +280,20 @@ export function createRuntime(defaults = {}) {
   }
 
   // ---- adapter node execution ----
-  function launchAdapterNode(run, node, adapter, isRetry = false) {
+/**
+ * 是否 AI 驱动的节点（subagent / llm）。bounds.retries 默认只给「程序节点」（tool/http/自定义非 AI 适配器）：
+ * AI 不会因为输出不理想而抛错，重试同一任务通常只会换一份「将就」的结果；AI 质量靠 org 评审 / 返工 / gate。
+ * 若确实要对 AI 做传输层重试（例如上游 429/超时），在节点上显式声明 bounds.retryAi === true 或 retryPolicy === "always"。
+ */
+function isAiBackedNode(node, adapter) {
+  const name = String(adapter?.name ?? "").toLowerCase();
+  if (name === "subagent" || name === "llm" || name === "ai") return true;
+  const impl = String(node?.impl ?? "").toLowerCase();
+  const kind = String(node?.kind ?? "").toLowerCase();
+  return impl === "subagent" || impl === "llm" || kind === "llm" || kind === "subagent";
+}
+
+function launchAdapterNode(run, node, adapter, isRetry = false) {
     const ns = run.state.nodes[node.id];
     if (!isRetry) ns.retryCount = 0;
     ns.state = "running";
@@ -344,7 +357,9 @@ export function createRuntime(defaults = {}) {
     const bounds = node.bounds && typeof node.bounds === "object" ? node.bounds : {};
     const timeoutMs = Number.isFinite(Number(bounds.timeoutMs)) && Number(bounds.timeoutMs) > 0 ? Number(bounds.timeoutMs) : 0;
     // bounds.retries = 首次尝试之外允许的重试次数（总尝试次数 = retries + 1）；bounds.retryDelayMs 可选延迟。
-    const maxRetries = Math.max(0, Math.floor(Number(bounds.retries) || 0));
+    const retryAi = bounds.retryAi === true || node?.retryPolicy === "always";
+    const retryAllowed = !isAiBackedNode(node, adapter) || retryAi;
+    const maxRetries = retryAllowed ? Math.max(0, Math.floor(Number(bounds.retries) || 0)) : 0;
     const retryDelayMs = Math.max(0, Number(bounds.retryDelayMs) || 0);
 
     const p = (async () => {

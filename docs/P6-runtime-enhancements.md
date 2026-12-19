@@ -5,7 +5,8 @@
 ## 1. `bounds.retries` 自动重试
 
 - **位置**：`node.bounds.retries`（首次尝试之外允许的重试次数，总尝试次数 = `retries + 1`）；`node.bounds.retryDelayMs`（可选，每次重试前等待毫秒，默认 0）。
-- **触发条件**：仅对适配器节点的**普通失败**与 **`TIMEOUT`**（`bounds.timeoutMs` 到期）生效。外部 `stop`/取消、预算耗尽（`budget-exhausted`）、`onError:"default"` + `defaultOutput` 降级（按成功处理）**不重试**。
+- **适用范围（v0.14.1 修正）**：`bounds.retries` **默认只给程序节点**——由 `tool` / `http` / 自定义非 AI 适配器执行的节点（适配器 name 不是 subagent/llm/ai，且 node.impl 不是 subagent/llm、kind 不是 llm/subagent）。**AI 节点（subagent / llm）默认不自动重试**：AI 不会因为输出不理想而抛错，往往只是「将就着做完」，重试同一任务只会换一份将就的结果并重复烧 token；AI 的质量问题交给 org 层的独立评审 / 返工 / human_gate 处理（`requestRework` 等）。确需对 AI 做传输层重试（如上游 429 / 超时）时在节点上显式声明 `bounds.retryAi: true` 或 `node.retryPolicy: "always"`。
+- **触发条件**：仅对适配器节点的**普通失败**与 **`TIMEOUT`**（`bounds.timeoutMs` 到期）生效（AI 节点需显式 `retryAi` 才进入此路径）。外部 `stop`/取消、预算耗尽（`budget-exhausted`）、`onError:"default"` + `defaultOutput` 降级（按成功处理）**不重试**。
 - **语义**：
   - 每次尝试仍是 `node/started`（`attempt` = 节点累计 `ns.attempts`），每次失败后发 `node/retry`：`{nodeId, attempt, nextAttempt, retry, maxRetries, error, delayMs}`；`ns.state` 短暂为 `retrying`。
   - 重试在**同一个逻辑节点**内进行，`run.running` 保持占位（驱动循环不会误判完成）；每次尝试有新的取消 token / AbortSignal，`run.tokens` 指向最新 token。
@@ -44,7 +45,7 @@
 5. 暂停中停止：`activeMs` 冻结在 80，含暂停段 `pausedMs=1500`；暂停中 checkpoint 的 `activeMs=80`。
 6. Worker 会话池：两节点同 `builder` 会话且重试复用同一对象、`lead` 单独；`delete/clear/size/keys`；`resolveWorkerSessionKey` 各来源与回调异常；旧用法不带新字段；非法 `sessions` 抛错。
 
-全套：**306 项：305 通过 + 1 项既有沙箱用例跳过 + 0 失败**（其中新增 runtime 增强 6 项）。
+全套：**307 项：306 通过 + 1 项既有沙箱用例跳过 + 0 失败**（其中 runtime 增强 7 项，含 v0.14.1 retry 策略测试）。
 
 ## 5. 仍未做
 

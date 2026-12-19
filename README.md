@@ -1049,3 +1049,9 @@ s.retryCount 本轮重试次数；不重试外部取消/预算耗尽/onError=def
 - **Worker 会话复用**：createWorkerSessionPool({create})（get/has/keys/size/delete/clear）+ resolveWorkerSessionKey(node,ctx,sessionKey)；createSubagentAdapter 支持可选 sessions/sessionKey，命中 key 时向 run 注入 ctx.workerKey / ctx.workerSession，同 key 多节点与重试复用同一会话对象；不传 sessions 完全兼容旧行为；并发串行化由会话实现负责。
 - 测试：test/p6.runtime-enhancements.test.js 6 项；全套 306：305 通过 + 1 既有沙箱跳过 + 0 失败。导出：index.js 增 createWorkerSessionPool / resolveWorkerSessionKey。
 - 仍未做：contractTests 真实模型重跑、token 偏差实测、其余 17 模板、跨轮 Worker 会话持久化/并发排队、human_gate 等待时间从 activeMs 扣除（当前只扣 pause/resume）。
+
+### v0.14.1（2026-12-19）：retry 策略修正——bounds.retries 默认只给程序节点
+
+- 用户指出：AI 一般不会直接抛错，给别的任务也会将就做完；重试主要是给程序节点的传输/瞬时失败用的。
+- runtime：新增 isAiBackedNode(node, adapter)（adapter name 为 subagent/llm/ai，或 node.impl 为 subagent/llm，或 kind 为 llm/subagent）；`bounds.retries` 默认只对程序节点（tool / http / 自定义非 AI 适配器）生效；AI 节点默认不自动重试（普通失败与 TIMEOUT 都不重试）。确需对 AI 做传输层重试时显式写 `bounds.retryAi: true` 或 `node.retryPolicy: "always"`。AI 的质量问题走 org 评审 / 返工 / human_gate，不靠重试。
+- 测试：新增 retry 策略用例（subagent 抛错只尝试 1 次、无 node/retry 事件；impl=tool 的程序节点 3 次尝试成功）；原重试用例显式加 retryAi:true；全套 307 项：306 通过 + 1 项既有沙箱跳过 + 0 失败。

@@ -33,7 +33,7 @@ function baseAdapter(overrides = {}) {
 test("bounds.retries：节点失败后自动重试，attempts/retryCount 与 node/retry 事件正确，最终成功", async () => {
   const ir = fixture("join-default");
   const workerA = ir.nodes.find((n) => n.id === "worker_a");
-  workerA.bounds = { ...(workerA.bounds ?? {}), retries: 2, retryDelayMs: 5 };
+  workerA.bounds = { ...(workerA.bounds ?? {}), retries: 2, retryDelayMs: 5, retryAi: true };
   const rt = createRuntime();
   const events = [];
   let callsA = 0;
@@ -77,7 +77,7 @@ test("bounds.retries：节点失败后自动重试，attempts/retryCount 与 nod
 test("bounds.retries 用尽：总尝试次数 = retries+1，run failed 且错误为最后一次失败原因", async () => {
   const ir = fixture("join-default");
   const workerA = ir.nodes.find((n) => n.id === "worker_a");
-  workerA.bounds = { ...(workerA.bounds ?? {}), retries: 1 };
+  workerA.bounds = { ...(workerA.bounds ?? {}), retries: 1, retryAi: true };
   const rt = createRuntime();
   const events = [];
   let callsA = 0;
@@ -110,7 +110,7 @@ test("bounds.retries 用尽：总尝试次数 = retries+1，run failed 且错误
 test("超时也重试：TIMEOUT 后第二次尝试成功；取消/停止不触发重试", async () => {
   const ir = fixture("join-default");
   const workerA = ir.nodes.find((n) => n.id === "worker_a");
-  workerA.bounds = { ...(workerA.bounds ?? {}), retries: 1, timeoutMs: 15 };
+  workerA.bounds = { ...(workerA.bounds ?? {}), retries: 1, timeoutMs: 15, retryAi: true };
   const rt = createRuntime();
   const events = [];
   let callsA = 0;
@@ -137,7 +137,7 @@ test("超时也重试：TIMEOUT 后第二次尝试成功；取消/停止不触�
 
   // 外部 stop 不触发重试
   const ir2 = fixture("join-default");
-  ir2.nodes.find((n) => n.id === "worker_a").bounds = { retries: 3 };
+  ir2.nodes.find((n) => n.id === "worker_a").bounds = { retries: 3, retryAi: true };
   const rt2 = createRuntime();
   let calls2 = 0;
   const adapter2 = baseAdapter({
@@ -259,7 +259,7 @@ test("Worker 会话复用：同 sessionKey 的多个节点复用同一会话对�
     }
   });
   const ir = fixture("join-default");
-  ir.nodes.find((n) => n.id === "worker_a").bounds = { retries: 1 };
+  ir.nodes.find((n) => n.id === "worker_a").bounds = { retries: 1, retryAi: true };
   const id = rt.start(ir, { adapters: [adapter], lease: { concurrency: 4 } });
   await waitFor(() => rt.state(id).status === "completed", { label: "completed with shared sessions" });
   assert.equal(created, 2, "lead 与 builder 各创建一个会话");
@@ -289,4 +289,52 @@ test("Worker 会话复用：同 sessionKey 的多个节点复用同一会话对�
   const out = await plain.execute({ id: "a" }, {}, {});
   assert.equal(out.hasWorker, false);
   assert.throws(() => createSubagentAdapter({ run: async () => ({}), sessions: {} }), /会话池/);
+});
+
+test("retry 策略：subagent 默认不因抛错重试（AI 质量靠评审/返工）；程序节点(tool/http/自定义非 AI)才按 bounds.retries 重试", async () => {
+  // AI 节点：即使配置了 bounds.retries 且抛错，也默认不重试（不把「将就的产出」当成功，也不重复烧 token）
+  const irAI = fixture("join-default");
+  const aiNode = irAI.nodes.find((n) => n.id === "worker_a");
+  aiNode.bounds = { retries: 3 };
+  let aiCalls = 0;
+  let retryEvents = 0;
+  const aiAdapter = createSubagentAdapter({
+    run: async (node) => {
+      if (node.id === "start") return { task: "T" };
+      if (node.id === "worker_a") { aiCalls += 1; throw Object.assign(new Error("ai provider error"), { code: "AI_BOOM" }); }
+      return { result: "ok" };
+    }
+  });
+  const rtAI = createRuntime();
+  const idAI = rtAI.start(irAI, { adapters: [aiAdapter], onEvent: (e) => { if (e.type === "node/retry") retryEvents += 1; }, lease: { concurrency: 4 } });
+  await waitFor(() => rtAI.state(idAI).status === "failed", { label: "ai run failed without retry" });
+  const sAI = rtAI.state(idAI);
+  assert.equal(aiCalls, 1, "subagent 默认只尝试一次");
+  assert.equal(retryEvents, 0);
+  assert.equal(sAI.nodes.worker_a.attempts, 1);
+  assert.equal(sAI.nodes.worker_a.retryCount, 0);
+  assert.equal(sAI.error.code, "AI_BOOM");
+
+  // 程序节点（impl=tool，由 tool/http/自定义程序适配器执行）：bounds.retries 生效
+  const irProg = fixture("join-default");
+  const progNode = irProg.nodes.find((n) => n.id === "worker_a");
+  progNode.impl = "tool";
+  progNode.bounds = { retries: 2 };
+  let progCalls = 0;
+  const programAdapter = {
+    name: "tool",
+    canHandle: (node) => node.id === "worker_a" && node.impl === "tool",
+    async execute() {
+      progCalls += 1;
+      if (progCalls <= 2) throw Object.assign(new Error(`proc fail ${progCalls}`), { code: "PROC_TEMP" });
+      return { result: "P" };
+    }
+  };
+  const rtP = createRuntime();
+  const idP = rtP.start(irProg, { adapters: [programAdapter, baseAdapter()], lease: { concurrency: 4 } });
+  await waitFor(() => rtP.state(idP).status === "completed", { label: "program node retried to success" });
+  const sP = rtP.state(idP);
+  assert.equal(progCalls, 3, "程序节点 1 次 + 2 次重试");
+  assert.equal(sP.nodes.worker_a.attempts, 3);
+  assert.equal(sP.nodes.worker_a.retryCount, 2);
 });
