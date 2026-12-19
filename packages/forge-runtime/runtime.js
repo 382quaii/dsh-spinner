@@ -111,10 +111,29 @@ export function createRuntime(defaults = {}) {
     return evt;
   }
 
+  // ---- activeMs：只统计「运行中」的时间，暂停时长累计到 pausedMs 后扣除（wallMs 预算仍按墙钟含暂停计算） ----
+  function computeActiveMs(run) {
+    const end = run.state.finishedAt !== null && run.state.finishedAt !== undefined ? run.state.finishedAt : run.clock();
+    let paused = run.state.pausedMs ?? 0;
+    if (run.state.status === "paused" && Number.isFinite(run.state.pausedAt)) paused += Math.max(0, run.clock() - run.state.pausedAt);
+    return Math.max(0, end - run.state.startedAt - paused);
+  }
+  function freezeActiveMs(run) {
+    const active = computeActiveMs(run);
+    if (run.state.status === "paused" && Number.isFinite(run.state.pausedAt)) {
+      run.state.pausedMs = (run.state.pausedMs ?? 0) + Math.max(0, run.clock() - run.state.pausedAt);
+      run.state.pausedAt = null;
+    }
+    run.state.activeMs = active;
+    return active;
+  }
+
   function settleRun(run, status, extra = {}) {
     if (isTerminal(run.state.status)) return false;
+    freezeActiveMs(run);
     run.state.status = status;
     run.state.finishedAt = run.clock();
+    run.state.activeMs = computeActiveMs(run);
     // 终态时仍未激活的节点统一记为 skipped（未执行、也不计为成功）
     for (const ns of Object.values(run.state.nodes)) {
       if (ns.state === "idle") ns.state = "skipped";
@@ -132,8 +151,10 @@ export function createRuntime(defaults = {}) {
   // ---- budget ----
   function budgetExceeded(run, resource, message) {
     if (isTerminal(run.state.status)) return;
+    freezeActiveMs(run);
     run.state.status = "budget-exhausted";
     run.state.finishedAt = run.clock();
+    run.state.activeMs = computeActiveMs(run);
     run.state.error = { code: "BUDGET_EXHAUSTED", resource, message };
     for (const ns of Object.values(run.state.nodes)) {
       if (ns.state === "idle") ns.state = "skipped";
@@ -215,6 +236,7 @@ export function createRuntime(defaults = {}) {
   // ---- checkpoint ----
   async function persistCheckpoint(run, reason, triggerNodeId) {
     const seq = run.checkpoints.length + 1;
+    run.state.activeMs = computeActiveMs(run);
     const snapshot = {
       schemaVersion: 1,
       runId: run.runId,
@@ -258,8 +280,9 @@ export function createRuntime(defaults = {}) {
   }
 
   // ---- adapter node execution ----
-  function launchAdapterNode(run, node, adapter) {
+  function launchAdapterNode(run, node, adapter, isRetry = false) {
     const ns = run.state.nodes[node.id];
+    if (!isRetry) ns.retryCount = 0;
     ns.state = "running";
     ns.startedAt = run.clock();
     ns.attempts = (ns.attempts ?? 0) + 1;
@@ -320,6 +343,9 @@ export function createRuntime(defaults = {}) {
 
     const bounds = node.bounds && typeof node.bounds === "object" ? node.bounds : {};
     const timeoutMs = Number.isFinite(Number(bounds.timeoutMs)) && Number(bounds.timeoutMs) > 0 ? Number(bounds.timeoutMs) : 0;
+    // bounds.retries = 首次尝试之外允许的重试次数（总尝试次数 = retries + 1）；bounds.retryDelayMs 可选延迟。
+    const maxRetries = Math.max(0, Math.floor(Number(bounds.retries) || 0));
+    const retryDelayMs = Math.max(0, Number(bounds.retryDelayMs) || 0);
 
     const p = (async () => {
       let timer = null;
@@ -386,6 +412,32 @@ export function createRuntime(defaults = {}) {
           emit(run, { type: "node/finished", nodeId: node.id, output: ns.output, fallback: true, error: ns.error });
           return;
         }
+        // 自动重试：仅对「普通失败 / TIMEOUT」生效；外部取消、预算耗尽、onError=default 不重试。
+        // 重试在同一个逻辑节点内进行：attempts 累加，retryCount 是本轮重试次数，run.running 保持占位。
+        const canRetry = run.state.status === "running" && (ns.retryCount ?? 0) < maxRetries;
+        if (canRetry) {
+          ns.retryCount = (ns.retryCount ?? 0) + 1;
+          ns.error = errorInfo(e);
+          ns.state = "retrying";
+          emit(run, { type: "node/retry", nodeId: node.id, attempt: ns.attempts, nextAttempt: ns.attempts + 1, retry: ns.retryCount, maxRetries, error: ns.error, delayMs: retryDelayMs });
+          if (retryDelayMs > 0) {
+            await sleep(retryDelayMs);
+            while (run.state.status === "paused") await sleep(10);
+          }
+          if (run.state.status === "running") {
+            // 新尝试会覆盖 run.running 条目；本函数的 finally 通过 token 身份判断，不会误删新条目。
+            launchAdapterNode(run, node, adapter, true);
+          } else if (run.state.status === "stopped") {
+            ns.state = "cancelled";
+            ns.finishedAt = run.clock();
+            emit(run, { type: "node/cancelled", nodeId: node.id, reason: "stopped" });
+          } else if (run.state.status === "budget-exhausted") {
+            ns.state = "failed";
+            ns.finishedAt = run.clock();
+            emit(run, { type: "node/failed", nodeId: node.id, error: { code: "BUDGET_EXHAUSTED", message: "预算耗尽，重试取消" } });
+          }
+          return;
+        }
         ns.state = "failed";
         ns.finishedAt = run.clock();
         ns.error = errorInfo(e);
@@ -393,8 +445,8 @@ export function createRuntime(defaults = {}) {
         failRun(run, ns.error.code, `节点 ${node.id} 失败：${ns.error.message}`, { nodeId: node.id });
       } finally {
         if (timer) clearTimeout(timer);
-        run.running.delete(node.id);
-        run.tokens.delete(node.id);
+        if (run.running.get(node.id)?.token === token) run.running.delete(node.id);
+        if (run.tokens.get(node.id) === token) run.tokens.delete(node.id);
       }
     })();
     run.running.set(node.id, { promise: p, token });
@@ -697,7 +749,10 @@ export function createRuntime(defaults = {}) {
   }
 
   function state(runId) {
-    return cloneState(getRun(runId).state);
+    const run = getRun(runId);
+    const s = cloneState(run.state);
+    s.activeMs = computeActiveMs(run);
+    return s;
   }
 
   function pause(runId) {
@@ -705,6 +760,8 @@ export function createRuntime(defaults = {}) {
     if (run.state.status !== "running") return false;
     run.state.status = "paused";
     run.state.pausedAt = run.clock();
+    run.state.pausedMs = run.state.pausedMs ?? 0;
+    run.state.activeMs = computeActiveMs(run);
     emit(run, { type: "run/paused" });
     return true;
   }
@@ -712,8 +769,10 @@ export function createRuntime(defaults = {}) {
   function resume(runId) {
     const run = getRun(runId);
     if (run.state.status !== "paused") return false;
+    if (Number.isFinite(run.state.pausedAt)) run.state.pausedMs = (run.state.pausedMs ?? 0) + Math.max(0, run.clock() - run.state.pausedAt);
     run.state.status = "running";
     run.state.pausedAt = null;
+    run.state.activeMs = computeActiveMs(run);
     emit(run, { type: "run/resumed" });
     if (run.autoRun) queueMicrotask(() => void drive(runId));
     return true;

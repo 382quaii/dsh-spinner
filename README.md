@@ -1034,3 +1034,18 @@ ext.y - cur.y 的 1e-15 残差被 Math.sign 当成 +1/-1，转角终点 p2 被�
 - 现象「特定情况下又出现怪曲线」的原因：不是自动路由，也不是没重启；那几条是**手动转折点（双击连线加的白点）**的曲线（cvCurvedPolyline 走 [引脚,白点,引脚]）。但在只读模式我们当时隐藏了白点，而且 POST /api/spinner/canvas-bends 如果路由尚未重载失败时，前端乐观保留在内存里的 bends 没有回滚 → 页面残留了没落盘的「幽灵白点」，看起来像自动布线的 bug。磁盘上没有 canvas-bends.json，刷新即恢复自动路由。
 - 修复：① persistEdgeBends 保存失败时回滚到改前状态并提示「转折点保存失败（已回滚）」；② 手动白点在任何模式都显示（只读时 pointer-events:none、无详情；编辑时才可拖/双击删除），这样手动改线和自动布线一眼能区分；③ 自动转角仍不画点。
 - 遇到残留曲线请点画布顶部「刷新」重新从服务器读取 bends；版本 0.13.1。
+
+---
+
+## P6 runtime 增强（v0.14.0，2026-12-19）
+
+> 前端（画布/设置页）冻结在 v0.13.1；本轮只改 forge-runtime。详文见 docs/P6-runtime-enhancements.md。
+
+- **bounds.retries 自动重试**：适配器节点普通失败或 TIMEOUT 时自动重试 ounds.retries 次（总尝试 = retries+1），ounds.retryDelayMs 可选延迟；发 
+ode/retry 事件（attempt/nextAttempt/retry/maxRetries/error/delayMs）；
+s.attempts 累计、
+s.retryCount 本轮重试次数；不重试外部取消/预算耗尽/onError=default 降级；延迟期间暂停则等待，停止/预算耗尽则放弃重试。
+- **activeMs 活跃时长**：新增 pausedMs；pause 冻结 activeMs，resume 扣除暂停时长继续累计；settleRun/budgetExceeded/暂停中 stop 冻结终态；state()/checkpoint 快照带实时准确 activeMs；终态后不再随墙钟变化。wallMs 预算仍按墙钟（含暂停）。
+- **Worker 会话复用**：createWorkerSessionPool({create})（get/has/keys/size/delete/clear）+ resolveWorkerSessionKey(node,ctx,sessionKey)；createSubagentAdapter 支持可选 sessions/sessionKey，命中 key 时向 run 注入 ctx.workerKey / ctx.workerSession，同 key 多节点与重试复用同一会话对象；不传 sessions 完全兼容旧行为；并发串行化由会话实现负责。
+- 测试：test/p6.runtime-enhancements.test.js 6 项；全套 306：305 通过 + 1 既有沙箱跳过 + 0 失败。导出：index.js 增 createWorkerSessionPool / resolveWorkerSessionKey。
+- 仍未做：contractTests 真实模型重跑、token 偏差实测、其余 17 模板、跨轮 Worker 会话持久化/并发排队、human_gate 等待时间从 activeMs 扣除（当前只扣 pause/resume）。

@@ -72,15 +72,61 @@ export function resolveAdapter(node, adapters) {
  * subagent 适配器工厂：把「调用子代理」交给注入的 runner。
  * @param {{ run: (node, input, ctx) => any|Promise<any>, cancel?: (token, ctx) => void, name?: string }} options
  */
-export function createSubagentAdapter({ run, cancel, name = "subagent" } = {}) {
+/**
+ * Worker 会话池（P6）：让多个节点复用同一个「工人会话」（例如 builder / reviewer / researcher）。
+ * 会话对象由调用方的 create(key, node, ctx) 构造（通常包装一个 DSH subagent 会话 / 连续对话句柄）；
+ * 同一个 key 只 create 一次，之后 get 返回同一实例。并发控制 / 取消语义由会话实现负责。
+ */
+export function createWorkerSessionPool({ create } = {}) {
+  if (typeof create !== "function") throw new TypeError("createWorkerSessionPool: 需要 create(key, node, ctx) 函数");
+  const sessions = new Map();
+  return {
+    get(key, node, ctx) {
+      if (!sessions.has(key)) sessions.set(key, create(key, node, ctx));
+      return sessions.get(key);
+    },
+    has: (key) => sessions.has(key),
+    keys: () => [...sessions.keys()],
+    size: () => sessions.size,
+    delete: (key) => sessions.delete(key),
+    clear: () => sessions.clear()
+  };
+}
+
+/** 解析节点的 worker/session key：显式 sessionKey(node,ctx) 优先，其次 node.sessionKey / node.worker / node.params.* / node.role。 */
+export function resolveWorkerSessionKey(node, ctx, sessionKey) {
+  try {
+    if (typeof sessionKey === "function") {
+      const k = sessionKey(node, ctx);
+      if (typeof k === "string" && k) return k;
+    }
+  } catch {
+    // 回调异常按未指定 key 处理
+  }
+  const candidates = [node?.sessionKey, node?.worker, node?.params?.sessionKey, node?.params?.worker, node?.role];
+  for (const c of candidates) if (typeof c === "string" && c.trim().length > 0) return c.trim();
+  return null;
+}
+
+export function createSubagentAdapter({ run, cancel, name = "subagent", sessions, sessionKey } = {}) {
   if (typeof run !== "function") throw new TypeError("createSubagentAdapter: 需要 run(node, input, ctx) 函数");
+  if (sessions !== undefined && (typeof sessions?.get !== "function" || typeof sessions?.has !== "function")) {
+    throw new TypeError("createSubagentAdapter: sessions 需要是 createWorkerSessionPool 返回的会话池");
+  }
   return {
     name,
     canHandle(node) {
       return node?.impl === "subagent" || node?.kind === "llm" || node?.kind === "subagent";
     },
     async execute(node, input, ctx) {
-      const result = await run(node, input, ctx);
+      let execCtx = ctx;
+      if (sessions) {
+        const key = resolveWorkerSessionKey(node, ctx, sessionKey);
+        if (key) {
+          execCtx = { ...ctx, workerKey: key, workerSession: sessions.get(key, node, ctx) };
+        }
+      }
+      const result = await run(node, input, execCtx);
       return result === undefined ? {} : result;
     },
     cancel(token, ctx) {

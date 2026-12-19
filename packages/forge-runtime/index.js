@@ -5,6 +5,8 @@ export { createInitialState, cloneState, resolveBudget, RuntimeError, TERMINAL_S
 export { evaluateCondition } from "./expr.js";
 export {
   createSubagentAdapter,
+  createWorkerSessionPool,
+  resolveWorkerSessionKey,
   createToolAdapter,
   createHttpAdapter,
   createHumanGateAdapter,
