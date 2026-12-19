@@ -1,6 +1,6 @@
-# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime + P3a + P3b（八方言与自定义方言加载）+ P3c/P3d（org 层五模式）+ P4 设置页 UI + P5a 只读画布
+# dsh-spinner · P0 + P1 + DSH 薄封装（P1.5）+ P2 runtime + P3a + P3b（八方言与自定义方言加载）+ P3c/P3d（org 层五模式）+ P4 设置页 UI + P5a 只读画布 v2
 
-> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）；P2 交付 **`forge-runtime`**（调度器 `next(state, ir)`、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算）；P3a 对齐 **join 输出映射**（`node.outputMapping` 纳入契约边界、内置求值器、三个模板的 join 显式映射）并补齐 **`tool` / `http` 适配器**；P3b 补齐 **五个方言（gemini / kimi / qwen / grok / generic）→ 共 8 个内置方言** + **自定义方言加载器**（字段完整 + 契约一致性检查，`~/.dsh/forge/dialects/*.json`）；P3c 交付 **org 层**（flat / phased / pair 模式、角色与阶段、裁判独立校验、返工上限自动升级 human_gate、运行时干预审计与重放、org 切换不改 flow IR）；P3d 补齐 **editor-review 与 council 模式**（council-v1 权重公式、open 理由聚类计票 / binary 盲投、平票交 human_gate）；P4 交付 **设置页 UI**（DSH 设置分区 `dsh-spinner`：概览 / 工作台实时只读预览 / 偏好设置 / 方言 / 模板 / 组织模式；同源 `/api/spinner/*`；偏好存 `<DSH_HOME|~/.dsh>/storages/dsh-spinner/preferences.json`）；P5a 交付 **只读可视化画布**（会话顶部「画布」标签 `conversation.view`：分层换行布局、SVG 平移/缩放/适应/拖节点/重排、节点与边检查面板、校验错误锚点、布局坐标持久化到 `<DSH_HOME|~/.dsh>/storages/dsh-spinner/canvas-layouts.json`；不改 IR）。
+> 编排编译器与能力治理平面：P0 交付 **IR 契约层 + 静态校验 CLI + 单规则治理器（arbitrate / explain）**；P1 交付 **契约哈希 + 三方言编译器（deepseek / claude / gpt）+ 表单投影 / 只读文本 DAG + 三个启动模板 + 模板门禁**；P1.5 交付 **DSH Host 薄封装**（bundle manifest + Host 入口，三个工具 `spinner_validate` / `spinner_compile` / `spinner_project`，无 UI）；P2 交付 **`forge-runtime`**（调度器 `next(state, ir)`、runState/检查点、auto-wire、`subagent` / `human_gate` 适配器、单环试跑、暂停/恢复/停止/单步/重放、预算核算）；P3a 对齐 **join 输出映射**（`node.outputMapping` 纳入契约边界、内置求值器、三个模板的 join 显式映射）并补齐 **`tool` / `http` 适配器**；P3b 补齐 **五个方言（gemini / kimi / qwen / grok / generic）→ 共 8 个内置方言** + **自定义方言加载器**（字段完整 + 契约一致性检查，`~/.dsh/forge/dialects/*.json`）；P3c 交付 **org 层**（flat / phased / pair 模式、角色与阶段、裁判独立校验、返工上限自动升级 human_gate、运行时干预审计与重放、org 切换不改 flow IR）；P3d 补齐 **editor-review 与 council 模式**（council-v1 权重公式、open 理由聚类计票 / binary 盲投、平票交 human_gate）；P4 交付 **设置页 UI**（DSH 设置分区 `dsh-spinner`：概览 / 工作台实时只读预览 / 偏好设置 / 方言 / 模板 / 组织模式；同源 `/api/spinner/*`；偏好存 `<DSH_HOME|~/.dsh>/storages/dsh-spinner/preferences.json`）；P5a-v2 交付 **只读可视化画布**（会话顶部「画布」标签 `conversation.view`：单轴 IDE 式分层不折行、四向引脚、六种矢量形状、彩色语义导线、正交避障走线、列参考线、缩略图、图例筛选、悬停淡化、拖节点实时重布线、检查面板、校验错误锚点、布局坐标持久化到 `<DSH_HOME|~/.dsh>/storages/dsh-spinner/canvas-layouts.json`；不改 IR；网格积木形状与网格吸附暂缓，见 `dsh-spinner-P5-canvas-v2-design.md`）
 > 纯 JavaScript（Node ≥ 20，ESM），**零运行时依赖**；不联网、不调用模型、不执行子进程、不执行 IR。
 > 单源规范：`../dsh-forge-architecture.md`（主规范）；入口清单：`../dsh-forge-P0-handoff.md`。二者冲突时以主规范为准。
 > **名称**：项目与 npm 包名是 `dsh-spinner`（2026-12-17 由 `dsh-forge` 改名；GitHub 仓库 `382quaii/dsh-spinner`）。主规范的文件名、架构层固有的 `forge-*` 包目录、`FORGE_E_*` 错误码与 CLI 命令 `forge-validate` 沿用原名，不在改名范围。
@@ -42,9 +42,10 @@ dsh-spinner/
 │  │  ├─ patterns.js        # flat / phased / pair / editor-review / council 五种模式构造 + 角色归属（不改入参、不改 flow 契约）
 │  │  ├─ council.js         # P3d：council-v1 权重（computeCouncilWeights）、计票（tallyCouncilVotes）、平票 human_gate
 │  │  └─ state.js           # state.org 初始化与角色解析（roleOverrides 优先）
-│  ├─ forge-canvas/         # P5a：只读画布视图模型（纯函数）
-│  │  ├─ index.js           # 导出 buildCanvasModel / computeLayers / 常量（"./canvas"）
-│  │  └─ model.js           # 分层换行布局 / 节点 / 边 / 端口 / 分支条件 / 循环 / org / 校验锚点 / stats
+│  ├─ forge-canvas/         # P5a-v2：只读画布视图模型 + 矢量几何（纯函数）
+│  │  ├─ index.js           # 导出 buildCanvasModel / geometry / 常量（"./canvas"）
+│  │  ├─ model.js           # 单轴左→右分层 / 四向引脚分配 / 节点 / 边 / 分支条件 / 循环 / org / 校验锚点 / stats
+│  │  └─ geometry.js        # 六种矢量形状 path / 四向引脚锚点 / 语义导线颜色 / 正交避障布线（稀疏栅格 Dijkstra）
 │  ├─ forge-runtime/        # P2：运行时（调度器 / 状态机 / 适配器 / auto-wire）
 │  │  ├─ index.js           # createRuntime + 默认单例 + 全部导出（"./runtime"）
 │  │  ├─ runtime.js         # start / pause / resume / step / stop / state / checkpoint / resumeGate / replay
@@ -371,9 +372,9 @@ console.log(explain(verdict));
 
 ## 9. 当前状态
 
-- 版本 `0.10.0`（P0 + P1 + P1.5 + P2 runtime + P3a + P3b + P3c + P3d + P4 设置页 UI + P5a 只读画布）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
-- 测试：297 个用例（P0 145 + P1 57 + P1.5 10 + P2 22 + P3a 20 + P3b 9 + P3c 11 + P3d 8 + P4 8 + P5 7）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（296 通过）。
-- P0 见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11；P2 见 `P2-completion-report.md`、`docs/P2-runtime.md`、§12；P3a 见 `P3a-completion-report.md`、`docs/P3-align-adapters.md`、§13；P3b 见 `P3b-completion-report.md`、`docs/P3b-dialects.md`、§14；P3c 见 `P3c-completion-report.md`、`docs/P3c-org.md`、§15；P3d 见 `P3d-completion-report.md`、`docs/P3d-org-modes.md`、§16；P4 见 `P4-completion-report.md`、`docs/P4-ui.md`、§17；P5a 见 `P5-completion-report.md`、`docs/P5-canvas.md`、§18。
+- 版本 `0.11.0`（P0 + P1 + P1.5 + P2 runtime + P3a + P3b + P3c + P3d + P4 设置页 UI + P5a 只读画布 v2）；Node 实测 v26.13.0，代码按 Node ≥ 20 只用稳定 API（`Object.hasOwn`、`structuredClone`、`node:test`、`node:` 内置模块）。
+- 测试：298 个用例（P0 145 + P1 57 + P1.5 10 + P2 22 + P3a 20 + P3b 9 + P3c 11 + P3d 8 + P4 8 + P5 8）；正常机器全部执行，受限沙箱跳过 1 个真实子进程用例（297 通过）。
+- P0 见 `P0-completion-report.md`；P1 见 `P1-completion-report.md` 与 `docs/P1-decisions.md`；P1.5 见 `docs/P1.5-DSH-wrapper.md` 与 §11；P2 见 `P2-completion-report.md`、`docs/P2-runtime.md`、§12；P3a 见 `P3a-completion-report.md`、`docs/P3-align-adapters.md`、§13；P3b 见 `P3b-completion-report.md`、`docs/P3b-dialects.md`、§14；P3c 见 `P3c-completion-report.md`、`docs/P3c-org.md`、§15；P3d 见 `P3d-completion-report.md`、`docs/P3d-org-modes.md`、§16；P4 见 `P4-completion-report.md`、`docs/P4-ui.md`、§17；P5a-v2 见 `P5-completion-report.md`（含 v2 追加）、`docs/P5-canvas.md`、§18。
 
 ---
 
@@ -914,41 +915,76 @@ DSH Desktop 中按 `Ctrl+,` 打开 **设置** → 左侧 **dsh-spinner**。分�
 
 ---
 
-## 18. P5a：只读可视化画布（v0.10.0）
+## 18. P5a 只读可视化画布 v2（v0.11.0）
 
-在会话顶部栏新增 **画布** 标签（`conversation.view`，id `spinner-canvas`，order 25，位于「上下文」与「编队」之间）——一个**只读**的编排图检查画布：拖拽/平移/缩放只改视图与布局坐标，不改 IR。设计见 `docs/P5-canvas.md`，验收见 `P5-completion-report.md`。
+在会话顶部栏的 **画布** 标签（`conversation.view`，id `spinner-canvas`，order 25，位于「上下文」与「编队」之间）里，提供一个**只读**编排图检查画布。v2 按用户反馈重做：单轴 IDE 式分层（不折行/不蛇形）、四向引脚、六种矢量形状、彩色语义导线、正交避障走线、列参考线、缩略图、图例筛选、悬停淡化与拖节点实时重布线。设计/决策见 `docs/P5-canvas.md`、`D:\86135\Documents\dsh\workspace\dsh-spinner-P5-canvas-v2-design.md`；验收见 `P5-completion-report.md`。
+
+> 本版**不含**「网格 polyomino 形状」与「网格吸附」（用户要求单独 git 提交、下一版再做）；六种形状是矢量轮廓，不吸附网格。列参考线仅为视觉引导。
 
 ### 18.1 入口与只读边界
 
 - `ui/client.js` 的 `apply` 同时注册 `settings.section`（设置页）与 `conversation.view`（画布标签，label `画布`）。
 - 不调用 runtime、不编辑 IR/参数/连线、不读用户工作区文件；除同源 `/api/spinner/*` 外不联网、不调模型。
-- 唯一的写：把当前模板的节点坐标存入 `<DSH_HOME 或 ~/.dsh>/storages/dsh-spinner/canvas-layouts.json`（`{version:1, layouts:{templateId:{nodeId:{x,y}}}}`，原子写，坐标 ±1e6、最多 500 节点）。「重排」清除该模板布局并回到自动分层。坐标不影响契约哈希或 manifest。
+- 唯一的写：当前模板的节点坐标存入 `<DSH_HOME 或 ~/.dsh>/storages/dsh-spinner/canvas-layouts.json`（`{version:1, layouts:{templateId:{nodeId:{x,y}}}}`，原子写，坐标 ±1e6、最多 500 节点）。「整理」清除该模板布局并回到单轴自动分层。坐标不影响契约哈希。
+- **升级提示**：v2 模型 `schemaVersion=2 / layoutVersion=2`，旧的蛇形布局坐标没有意义；本机旧布局已在实测中清空（`layouts:{}`）。遇到旧的已保存坐标时点「整理」即可重置。
 
 ### 18.2 画布模型（`packages/forge-canvas`，导出 `dsh-spinner/canvas`）
 
-`buildCanvasModel(ir, {layout?, templateId?})`（纯函数）：`validateIR` + `contractHash` + `irDigest`；Kahn 最长路径分层（忽略 `back-edge`，余环有界松弛兜底），层内按前驱重心排序；长链每 `MAX_COLUMNS=5` 层换一带（带内左→右、带间自上而下）；节点 `200×84`、列距 72、行距 30、带距 72、padding 40。
+纯函数模块：`model.js` + `geometry.js`。`buildCanvasModel(ir, {layout?, templateId?})` 返回 `schemaVersion:2` 的模型：
 
-- **节点**：`category`（`input / output / branch / join / human / loop / atom`）、`inputs/outputs`（从 schema properties 推导 `name/type/required`）、`badges`（intent、role、★ judge、join 策略、human_gate、onError、loop id、output 等）、`role/roleName/isJudge/isOutput`、`intent{goal,acceptance}`、`bounds/isolation/join/cases/elsePort/onError/hasOutputMapping`、`errorCount/warningCount`、`raw`。
-- **边**：`variant`：`loop`（kind=back-edge，标签 `↺ loop.id`）、`branch`（control 或源为 branch，标签 `<port>: <condition>`，condition 取源节点 cases；无 case 的 else 标 `else`）、`join`（指向 join，标签为 `join.strategy`）、其余 `data`；带 `fromPortIndex/toPortIndex` 用于端口锚点对齐；`condition`、`raw`。
-- **附带**：`loops`（controller / termination / maxIterations / budget / checkpoint）、`org` 摘要（若 IR 有 org）、`stats`、`bounds`、`template`、`savedLayoutUsed`、`validation{ok,errors,warnings}`（错误带 `nodeId` 锚点：解析 `nodes[<idx>]` / `nodes.<id>` 路径）。
-- 三模板分层换行结果：feature-slice 11 层 → 3 带；repair-review-merge 14 层 → 3 带；research-brief 17 层 → 4 带。校验锚点示例：`fixtures/schema-missing.json` → `FORGE_E_SCHEMA_MISSING` 定位到 `nodes[1].schema.input` 对应节点。
+- **布局（IDE 式单轴）**：Kahn 拓扑分层（忽略 `back-edge`，余环有界松弛兜底），层 = 列 `R0…Rn`；同层节点垂直居中排列，列宽 `COLUMN_WIDTH=224`、列距 `COLUMN_GAP=112`、行距 36；**不折行、不蛇形**。节点宽度随形状变化（列内居中）。`columns[]` 提供列参考线（x、width、label、top/bottom）。`layout.mode = "single-axis-lr"`。
+- **六种矢量形状**（按语义，非矩形；路径由 `geometry.shapePath` 生成）：
+  - `pill` 胶囊/终端：输入 `user_input` 与输出 `output`（188×58）
+  - `chip` 切角芯片：atom / subagent / tool / http（220×92）
+  - `hex` 六边形：branch（212×100）
+  - `circle` 圆形：join（112×112）
+  - `octagon` 八边形：human_gate（216×96）
+  - `ring` 环形：loop 控制器（128×128）
+  - 模型节点带 `shape / shapeLabel / shapePath / text`（居中标题/id/徽标定位与截断长度）与 `width/height`。
+- **四向引脚**：`node.pins[]`（`{name,type,required,dir,side,offset,x,y,nx,ny,colorKey,color}`）；`inputs/outputs` 为带引脚信息的端口列表。分配规则（确定性）：
+  - 普通输出：指向目标的平均方向 → 右/左/下/上；普通输入：来源相对目标的平均方向 → 左/右/上/下。
+  - 分支节点：首个有出边的出口 → 右，其余备选出口 → 下/上交替。
+  - 输入端口若来源从下方出线 → 从上进入（`top`），来源从上 → 从下进入；其余按平均方向。
+  - loop 回边：未被前向边占用的端口强制 `bottom`，走图外侧 lane。
+  - 同侧多个端口沿边均匀展开（t=0.14…0.86）；锚点按各形状轮廓边计算（圆/胶囊按圆弧、六边形按斜边内收）。
+- **边**：`variant`（data / branch / join / loop）；`label/condition` 同前；`colorKey/color/strokeWidth/dash` 由 `edgeWireMeta` 给出：
+  - 数据按源端口类型：`string` 绿 `#16a34a`、`boolean` 蓝 `#2563eb`、`number` 琥珀 `#d97706`、`array` 青粗 `#0891b2`（2.4px）、`object` 紫 `#7c3aed`（2.2px）、`any` 灰 `#64748b`；`branch/control` 橙红 `#ea580c` 虚线 `6 4`；`loop` 红 `#dc2626` 虚线 `9 5`。
+  - 边带 `from.side / to.side`、`fromPortType`、`fromPortIndex/toPortIndex`、`route`（正交折线点）、`routeLength`、`labelPoint`（branch/loop 标签锚点：优先分支出口后的直线段，否则最长段中点）。
+- **正交避障走线**（`geometry.routeAllEdges`）：每个引脚向外 stub 28px；候选坐标 = 引脚 stub 端点、节点外扩通道（±18、±10±14）、列间中点、底部 3 条 / 顶部 2 条循环 lane；稀疏栅格 Dijkstra（4 方向，禁止 180° 掉头，转弯代价 26），阻挡格/阻挡边由节点外扩 10px 包围盒预计算；简化共线点；无路时正交兜底。所有边都是 90°/圆角的水平竖直线段，不横穿节点矩形。
+- **附带**：`loops / org / stats / bounds / validation`（错误按 `nodes[idx]` 定位 `nodeId`）与 `wireColors / wireLabels / wireStroke / layout`。`fixtures/valid-loop.json` 仍覆盖 loop（ring 节点、`↺ loop.revise` 回边、红色虚线、route/labelPoint）。
+- 实测规模：feature-slice 11 列、bounds≈3696×270；repair-review-merge 14 列、≈4704×394；research-brief 17 列、≈5712×404；模型构建约 80–100ms（含全部正交路由），浏览器端镜像路由在拖动时实时重算。
 
-### 18.3 Host API（P4 的 5 条路由）
+### 18.3 几何模块导出（`geometry.js`）
+
+`SHAPE_SPECS / SHAPE_BY_CATEGORY / SHAPE_LABELS / SIDES / SIDE_NORMAL / SIDE_LABELS / WIRE_COLORS / WIRE_LABELS / WIRE_STROKE / WIRE_DASH / wireColorKey / edgeWireMeta / shapePath / pinAnchor / routeAllEdges / roundedOrthoPath / ROUTE_STUB / ROUTE_PAD / ROUTE_BEND_COST`。
+
+### 18.4 Host API
 
 | 路由 | 方法 | 说明 |
 |---|---|---|
-| `/api/spinner/canvas` | POST `{template}` | 返回 `{ok:true, canvas:<画布模型>, layoutMeta:{template,file,exists,error,hasSavedLayout}}`；仅三个内置模板，未知模板 400 `SPINNER_E_INPUT` |
-| `/api/spinner/canvas-layout` | POST `{template, positions:{nodeId:{x,y}}}` 或 `{template, clear:true}` | 保存/清除该模板的节点坐标；返回 `{ok:true, template, cleared, layouts, positions}`；非法 positions 400；IO 失败 `SPINNER_E_LAYOUT_IO` |
+| `/api/spinner/canvas` | POST `{template}` | 返回 `{ok:true, canvas:<v2 模型>, layoutMeta}`；仅三个内置模板 |
+| `/api/spinner/canvas-layout` | POST `{template, positions}` 或 `{template, clear:true}` | 保存/清除节点坐标（仅视图元数据） |
 
-完整路由集：`overview / preferences / preview / canvas / canvas-layout`（后两条为 P5a 新增；P4 的 `docs/P4-ui.md`「三条路由」表述以此为准）。`buildCanvas({template, templatesDir?, layouts?})` 与 `createSpinnerApi({layoutsFile?})` 也可直接调用。
+与 P4 的 overview/preferences/preview 合计 5 条同源路由，无新增路由。
 
-### 18.4 交互（`SpinnerCanvas`）
+### 18.5 Client 交互（`SpinnerCanvas`，内联 SVG）
 
-- 顶部条：标题 + 只读 pill、模板下拉、校验通过/失败 pill、节点·边统计、contractHash 短哈希、保存提示、刷新。
-- 画布：React 渲染的内联 SVG（无 iframe、无新依赖、无 HTML 注入）；滚轮以鼠标为中心缩放（0.25–2.5×）；拖空白平移；拖节点（>3px 判拖动）松手保存坐标；单击节点/边选中；点空白清空。节点卡显示类别色带、标题、id、徽标、错误红边与「⚠ N 个校验问题」、端口圆点；边区分类别：数据灰实线、分支橙虚线带条件标签（标签绘制在节点上层）、join 紫、loop 橙虚线带 `↺ loop.id`、选中蓝加粗、宽透明命中区。右上缩放条：`− 百分比 + 适应 100% 重排`；左下类别图例。
-- Inspector（右侧可滚动）：概览（模板/描述/标签/统计/校验诊断可点击定位节点/org/循环/契约哈希）；节点（intent 目标+验收、kind、层、坐标、角色、join、onError、bounds、isolation、端口表、分支 cases、本节点校验、原始 JSON 折叠）；边（from/to、condition、label、variant 说明、原始 JSON）。
+- 画布：React 内联 SVG（无 iframe、无新依赖、无 HTML 注入）；平移/缩放（0.2–2.5×，鼠标为中心）/适应/100%；初始 100% 贴左起点（不缩小成蚂蚁）；拖节点实时重算全部导线路径（客户端内联一份与 `geometry.js` 同算法的路由，避免拖动时请求 Host），松手保存坐标并提示「布局已保存（仅坐标，不改 IR）」；「整理」清布局回单轴自动分层并提示「已整理：恢复单轴自动分层」。
+- 节点：矢量轮廓 path（胶囊/切角芯片/六边形/圆形/八边形/环形）+ 类别描边色 + 居中标题/id/徽标（9pt 小字）+ 四向引脚圆点（填色=端口类型色、`<title>` 提示方向/名字/类型/侧）+ 错误红描边 + 红色「!」角标。
+- 导线：正交折线圆角 path（r=8）；每色一支箭头 marker；data/control/loop 颜色、宽、虚线与模型一致；透明宽命中带；hover/选中/筛选高亮与变淡。
+- 辅助：左上列参考线 `R0…`（淡色列带 + 虚线竖线，非吸附）；右下题注；左下**语义图例**（只显示本图用到的线色，点击只看该类导线，再点取消）；右上缩放条；右上缩略图（节点缩略 + 视口框，点击跳转视口）；右侧 Inspector（概览 / 节点 / 边）：
+  - 节点：形状、列/坐标、角色/裁判、intent、验收、四向端口表（带颜色点与所在侧）、分支条件、校验定位、原始 JSON；
+  - 边：from/to 与端口侧、variant、wire（colorKey/线宽/虚线）、长度、条件、标签、原始 JSON；
+  - 概览：模板信息、统计（节点/边/列/分支·汇合·人工）、校验诊断点击定位、org、循环、契约哈希、布局说明。
+- 悬停或选中：只亮相关节点/边/端口，其余淡化（`.dim`），像 IDE 的查找引用/转到定义。
+- 本版未做（明确暂缓）：网格 polyomino 形状 / 涂格子编辑、网格吸附（snap 16px）、画布运行态（P5b）、编辑连线（P5c）、undo/redo、键盘快捷键、i18n。
 
-### 18.5 实测与测试
+### 18.6 实测与测试（v0.11.0）
 
-- DSH Desktop 实测：顶部出现 **画布**（order 25 介于上下文与编队之间）；点击打开后加载 `feature-slice`：`校验通过`、`11 节点 · 25 边`、`sha256:edbf853d46…544d73`；点「需求澄清」→ Inspector 显示意图/验收/端口/原始 JSON；拖动该节点 → 顶部提示「布局已保存（仅坐标，不改 IR）」，坐标变 L1·323,90，磁盘 `canvas-layouts.json` 写入 11 个节点坐标；点「重排」→ 提示「已重排：恢复自动分层」，磁盘 layouts 清空。新增 Host 路由后旧进程 404，`plugin_manager set_plugin include:spinner` 关→开重新装载后生效（非重启 DSH）。
-- `test/p5.canvas.test.js`（7）：模型（feature-slice 全字段、换行布局、分类、边变体/分支条件标签、join 策略、不改原 IR）；human_gate/loop 回边/校验错误锚点；保存坐标覆盖/非法坐标回退/org 叠加（pair：draft=reviewer）且哈希不变；布局存储路径/清洗/原子写/损坏回退；`buildCanvas` 成功与错误；画布 API 保存→读取→清除与 400/405；Client 源码 + VM 注册（settings.section + conversation.view，`spinner-canvas` order 25 label 画布）。全套 297 项（296 通过 + 1 既有沙箱跳过）。
+- DSH Desktop 实测（Cua 截屏）：顶部「画布」标签打开后 `feature-slice` 以 100% 从 R0 单行左→右展示（无折行）；`start` 为蓝色描边胶囊、clarify 等为切角芯片、`route_contract` 为橙色六边形、join 为圆、report 为胶囊；绿色 string / 青色 array / 橙色虚线 control 导线以圆角正交折线在列间绕行，分支条件标签贴在出口直线段；左侧 R1/R2… 列参考线可见；右上缩放条（− 100% + 适应 100% 整理）与缩略图；左下语义图例；右侧概览。
+  - 平移（拖空白）到 R4：`route_contract` 六边形右侧/底部引脚分出 `ready` 橙虚线与 `missing` 橙虚线至下方，`implement` 四边/左右引脚可见；点选「隔离实现功能」→ Inspector 显示意图/验收/形状/列/四向端口（request·左、requirements·上、contract_doc·左、gate·左；change_summary·右、patch_ref·右）等；
+  - 拖动 `implement` 下移 70px → 导线实时重路由跟随节点、顶部提示「布局已保存（仅坐标，不改 IR）」、坐标变为 R4·1346,14、磁盘 `canvas-layouts.json` 写入 11 个节点坐标；
+  - 点「整理」→ 回到单轴自动分层，磁盘布局清空。
+  - Host 路由更新后需用 `plugin_manager set_plugin include:spinner enabled false→true` 重新装载（无需重启 DSH）；客户端经 HMR 自动更新。
+- `test/p5.canvas.test.js`（8 项）：几何（六形状 path、四向引脚贴边、圆角折线）；v2 feature-slice 模型（单轴 11 列/不折行、形状映射、四向实际使用、分支出口侧、Top 输入、颜色/线宽/虚线、全部边正交路由与 labelPoint）；human_gate/loop/错误锚点；保存坐标覆盖/非法忽略/org 叠加且哈希不变；布局存储原子读写；buildCanvas 成功/错误；canvas API 保存/清除；Client 注册与清单。
+- 全套 **298 项：297 通过、1 既有沙箱跳过、0 失败**（P0 145 / P1 57 / P1.5 10 / P2 22 / P3a 20 / P3b 9 / P3c 11 / P3d 8 / P4 8 / P5 8）。

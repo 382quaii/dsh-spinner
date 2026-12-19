@@ -8,7 +8,7 @@ import { Readable } from "node:stream";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
-import { buildCanvasModel, computeLayers, nodeCategory, NODE_WIDTH, NODE_HEIGHT, MAX_COLUMNS, COLUMN_GAP } from "../packages/forge-canvas/index.js";
+import { buildCanvasModel, computeLayers, nodeCategory, COLUMN_WIDTH, COLUMN_GAP, SIDES, SHAPE_SPECS, shapePath, pinAnchor, roundedOrthoPath, SIDE_NORMAL } from "../packages/forge-canvas/index.js";
 import { contractHash } from "../packages/forge-authoring/contract.js";
 import { applyOrgPattern } from "../packages/forge-org/index.js";
 import {
@@ -26,10 +26,34 @@ const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "dsh-spinner-p5-"));
 const nodeById = (m, id) => m.nodes.find((n) => n.id === id);
 const edgeById = (m, id) => m.edges.find((e) => e.id === id);
 
-test("画布模型：feature-slice 节点/边/端口/分层换行/分类/校验/哈希", () => {
+test("几何：六种矢量形状 / 四向引脚落在轮廓边界 / 正交折线圆角 path", () => {
+  for (const [shape, spec] of Object.entries(SHAPE_SPECS)) {
+    const d = shapePath(shape, spec.width, spec.height);
+    assert.ok(typeof d === "string" && d.startsWith("M ") && d.endsWith("Z"), shape);
+    for (const side of SIDES) {
+      for (const t of [0.14, 0.5, 0.86]) {
+        const a = pinAnchor(shape, spec.width, spec.height, side, t);
+        assert.ok(a.x >= -0.01 && a.x <= spec.width + 0.01, shape + " " + side + " x");
+        assert.ok(a.y >= -0.01 && a.y <= spec.height + 0.01, shape + " " + side + " y");
+        const n = SIDE_NORMAL[side];
+        if (n.nx === -1) assert.ok(a.x <= 34.01, shape + " left pin 应贴左边");
+        if (n.nx === 1) assert.ok(a.x >= spec.width - 34.01, shape + " right pin 应贴右边");
+        if (n.ny === -1) assert.ok(a.y <= 34.01, shape + " top pin 应贴上边");
+        if (n.ny === 1) assert.ok(a.y >= spec.height - 34.01, shape + " bottom pin 应贴下边");
+      }
+    }
+  }
+  const p = roundedOrthoPath([{ x: 0, y: 0 }, { x: 0, y: 40 }, { x: 80, y: 40 }, { x: 80, y: 90 }], 8);
+  assert.match(p, /^M 0 0 L 0 32 Q 0 40 8 40 L 72 40 Q 80 40 80 48 L 80 90$/);
+  assert.equal(roundedOrthoPath([{ x: 1, y: 2 }, { x: 5, y: 2 }]), "M 1 2 L 5 2");
+});
+
+test("画布模型 v2：feature-slice 单轴列布局 / 四向引脚 / 矢量形状 / 语义颜色 / 正交路由", () => {
   const ir = readJson("templates/feature-slice.json");
+  const before = JSON.stringify(ir);
   const m = buildCanvasModel(ir, { templateId: "feature-slice" });
-  assert.equal(m.schemaVersion, 1);
+  assert.equal(m.schemaVersion, 2);
+  assert.equal(m.layout.mode, "single-axis-lr");
   assert.equal(m.template.id, "feature-slice");
   assert.equal(m.template.name, "功能切片交付");
   assert.equal(m.contractHash, contractHash(ir));
@@ -45,55 +69,103 @@ test("画布模型：feature-slice 节点/边/端口/分层换行/分类/校验/
   assert.equal(m.stats.loops, 0);
   assert.equal(m.nodes.length, 11);
   assert.equal(m.edges.length, 25);
+  assert.equal(m.columns.length, 11);
+  assert.deepEqual(m.columns.map((c) => c.label), ["R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"]);
   for (const n of m.nodes) {
     assert.ok(Number.isFinite(n.x) && Number.isFinite(n.y));
-    assert.equal(n.width, NODE_WIDTH);
-    assert.equal(n.height, NODE_HEIGHT);
     assert.ok(Array.isArray(n.inputs) && Array.isArray(n.outputs));
+    assert.ok(Array.isArray(n.pins) && n.pins.length === n.inputs.length + n.outputs.length);
     assert.ok(Array.isArray(n.badges));
+    assert.ok(typeof n.shapePath === "string" && n.shapePath.startsWith("M "));
+    assert.ok(n.width > 0 && n.height > 0);
+    for (const p of n.pins) {
+      assert.ok(SIDES.includes(p.side));
+      assert.ok(p.x >= -0.01 && p.x <= n.width + 0.01 && p.y >= -0.01 && p.y <= n.height + 0.01);
+      assert.ok(typeof p.color === "string" && p.color.startsWith("#"));
+    }
   }
   const start = nodeById(m, "start");
   assert.equal(start.category, "input");
-  assert.equal(start.x, 0);
-  assert.equal(start.y, 0);
+  assert.equal(start.shape, "pill");
+  assert.equal(start.x, (COLUMN_WIDTH - start.width) / 2);
   assert.equal(start.layer, 0);
   assert.ok(start.outputs.some((p) => p.name === "request"));
-  // 长链换行：layer 5 在下一带 col0；layer 6 在 col1
+  // 单轴 11 列：不折行/不蛇形——所有节点按 rank 从左到右严格递增，同层节点同列、垂直居中。
   const tests = nodeById(m, "write_tests");
   const accept = nodeById(m, "acceptance_check");
   assert.equal(tests.layer, 5);
-  assert.equal(tests.x, 0);
-  assert.ok(accept.layer === 6 && accept.x === COLUMN_GAP + NODE_WIDTH && accept.y > start.y);
-  assert.equal(start.layer < accept.layer, true);
+  assert.equal(accept.layer, 6);
+  assert.ok(tests.x > start.x && accept.x > tests.x);
+  assert.ok(accept.x - tests.x <= COLUMN_WIDTH + COLUMN_GAP);
+  const columnCenter = (n) => n.layer * (COLUMN_WIDTH + COLUMN_GAP) + COLUMN_WIDTH / 2;
+  assert.ok(Math.abs((tests.x + tests.width / 2) - columnCenter(tests)) < 0.01);
+  assert.ok(Math.abs((accept.x + accept.width / 2) - columnCenter(accept)) < 0.01);
+  for (const n of m.nodes) {
+    assert.ok(Math.abs(n.x - (n.layer * (COLUMN_WIDTH + COLUMN_GAP) + (COLUMN_WIDTH - n.width) / 2)) < 0.01);
+  }
+  assert.ok(m.bounds.width > 3500 && m.bounds.height < 700, "单行长图：宽而扁，不折行");
   // 分类
   assert.equal(nodeById(m, "route_contract").category, "branch");
+  assert.equal(nodeById(m, "route_contract").shape, "hex");
   assert.equal(nodeById(m, "final_join").category, "join");
+  assert.equal(nodeById(m, "final_join").shape, "circle");
   assert.equal(nodeById(m, "report").category, "output");
+  assert.equal(nodeById(m, "report").shape, "pill");
   assert.equal(nodeById(m, "report").isOutput, true);
   assert.equal(nodeById(m, "write_tests").category, "atom");
+  assert.equal(nodeById(m, "write_tests").shape, "chip");
   const joinNode = nodeById(m, "final_join");
   assert.equal(joinNode.join.strategy, "quorum(1)");
   assert.ok(joinNode.badges.some((b) => b.id === "strategy" && b.label === "quorum(1)"));
-  // 边变体与分支条件标签
+  // 四向端口：上下左右都实际用到；分支主出口→右，备选出口→下；对应汇合输入→上。
+  const sidesUsed = new Set(m.edges.flatMap((e) => [e.from.side, e.to.side]));
+  assert.deepEqual([...sidesUsed].sort(), ["bottom", "left", "right", "top"]);
+  const branchNode = nodeById(m, "route_contract");
+  const outSide = (node, name) => node.outputs.find((p) => p.name === name).side;
+  const inSide = (node, name) => node.inputs.find((p) => p.name === name).side;
+  assert.equal(outSide(branchNode, "ready"), "right");
+  assert.equal(outSide(branchNode, "missing"), "bottom");
+  assert.equal(inSide(joinNode, "contract_missing"), "top");
+  assert.equal(inSide(joinNode, "acceptance_failed"), "top");
+  assert.equal(inSide(nodeById(m, "clarify"), "request"), "left");
+  // 边变体、语义颜色、线宽/虚线
   const branchEdge = edgeById(m, "e-route-ready-implement");
   assert.equal(branchEdge.variant, "branch");
   assert.equal(branchEdge.condition, 'contract_doc !== ""');
   assert.match(branchEdge.label, /^ready: contract_doc !== ""/);
+  assert.equal(branchEdge.colorKey, "control");
+  assert.equal(branchEdge.dash, "6 4");
   assert.equal(branchEdge.fromPortIndex, 0);
   const passEdge = edgeById(m, "e-route-accept-pass");
   assert.equal(passEdge.variant, "branch");
   assert.equal(passEdge.condition, "accepted === true");
+  const missingEdge = edgeById(m, "e-route-contract-missing-join");
+  assert.equal(missingEdge.from.side, "bottom");
+  assert.equal(missingEdge.to.side, "top");
   const joinEdge = edgeById(m, "e-merge-join");
   assert.equal(joinEdge.variant, "join");
   assert.equal(joinEdge.label, "quorum(1)");
   const dataEdge = edgeById(m, "e-start-clarify");
   assert.equal(dataEdge.variant, "data");
   assert.equal(dataEdge.label, null);
+  assert.equal(dataEdge.colorKey, "string");
+  assert.equal(dataEdge.color, "#16a34a");
+  assert.equal(dataEdge.dash, null);
+  // 每条边都有正交路由（连续点共享 x 或 y），分支边有标签锚点。
+  for (const e of m.edges) {
+    assert.ok(Array.isArray(e.route) && e.route.length >= 2, e.id + " 应有路由");
+    for (let i = 1; i < e.route.length; i += 1) {
+      const a = e.route[i - 1], b = e.route[i];
+      assert.ok(Math.abs(a.x - b.x) < 0.01 || Math.abs(a.y - b.y) < 0.01, e.id + " 路由应为正交");
+    }
+    assert.ok(e.routeLength > 0);
+  }
+  assert.ok(branchEdge.labelPoint && Number.isFinite(branchEdge.labelPoint.x));
+  assert.equal(dataEdge.labelPoint, null);
   assert.ok(m.bounds.width > 0 && m.bounds.height > 0);
   assert.ok(m.bounds.minX < 0 && m.bounds.minY < 0, "bounds 含 padding");
   assert.equal(m.savedLayoutUsed, false);
   // 模型不修改原 IR
-  const before = JSON.stringify(ir);
   buildCanvasModel(ir);
   assert.equal(JSON.stringify(ir), before);
 });
@@ -105,9 +177,16 @@ test("画布模型：human_gate / join / loop 回边 / 校验错误锚点与定�
   assert.equal(repair.stats.humanGates, 2);
   const ask = nodeById(repair, "ask_user");
   assert.equal(ask.category, "human");
+  assert.equal(ask.shape, "octagon");
   assert.ok(ask.badges.some((b) => b.id === "human"));
   assert.equal(nodeById(repair, "merge_join").category, "join");
+  assert.equal(nodeById(repair, "merge_join").shape, "circle");
+  assert.equal(nodeById(repair, "route_need_info").shape, "hex");
   assert.equal(edgeById(repair, "e-route-need-ask").variant, "branch");
+  assert.equal(edgeById(repair, "e-route-need-ask").from.side, "right");
+  assert.equal(edgeById(repair, "e-route-need-join").from.side, "bottom");
+  assert.equal(edgeById(repair, "e-route-need-join").to.side, "top");
+  assert.equal(nodeById(repair, "info_join").shape, "circle");
   assert.ok(repair.validation.ok);
 
   const loop = buildCanvasModel(readJson("fixtures/valid-loop.json"));
@@ -117,10 +196,15 @@ test("画布模型：human_gate / join / loop 回边 / 校验错误锚点与定�
   assert.equal(loop.loops[0].maxIterations, 10);
   assert.equal(loop.loops[0].termination.expression, "feedback.approved === true");
   assert.equal(nodeById(loop, "loop_main").category, "loop");
+  assert.equal(nodeById(loop, "loop_main").shape, "ring");
   const back = loop.edges.find((e) => e.variant === "loop");
   assert.ok(back);
   assert.equal(back.kind, "back-edge");
   assert.match(back.label, /^↺ loop\.revise$/);
+  assert.ok(Array.isArray(back.route) && back.route.length >= 2);
+  assert.ok(back.labelPoint && Number.isFinite(back.labelPoint.x));
+  assert.equal(back.colorKey, "loop");
+  assert.equal(back.dash, "9 5");
   assert.equal(nodeById(loop, "loop_main").layer <= nodeById(loop, "worker").layer, true);
 
   const invalid = buildCanvasModel(readJson("fixtures/schema-missing.json"));
@@ -243,6 +327,7 @@ test("画布 API 路由：POST canvas / canvas-layout 保存、清除、非法�
     assert.equal(r.body.ok, true);
     assert.equal(r.body.canvas.nodes.length, 11);
     assert.equal(r.body.layoutMeta.hasSavedLayout, false);
+    const initialStartX = r.body.canvas.nodes.find((n) => n.id === "start").x;
 
     const saved = await call(SPINNER_API.canvasLayout, "POST", { template: "feature-slice", positions: { start: { x: 321, y: 456 } } });
     assert.equal(saved.status, 200);
@@ -259,7 +344,7 @@ test("画布 API 路由：POST canvas / canvas-layout 保存、清除、非法�
     assert.equal(cleared.status, 200);
     assert.equal(cleared.body.cleared, true);
     const r3 = await call(SPINNER_API.canvas, "POST", { template: "feature-slice" });
-    assert.equal(r3.body.canvas.nodes.find((n) => n.id === "start").x, 0);
+    assert.equal(r3.body.canvas.nodes.find((n) => n.id === "start").x, initialStartX);
     assert.equal(r3.body.layoutMeta.hasSavedLayout, false);
 
     const badTpl = await call(SPINNER_API.canvas, "POST", { template: "nope" });
@@ -290,6 +375,8 @@ test("Client：conversation.view 注册「画布」标签（id spinner-canvas / 
   assert.ok(src.includes("return '画布'"));
   assert.ok(src.includes("/api/spinner/canvas") && src.includes("/api/spinner/canvas-layout"));
   assert.ok(src.includes("SpinnerCanvas"));
+  assert.ok(src.includes("cvRouteAllEdges") && src.includes("sp-cv-minimap") && src.includes("sp-cv-leg-btn"));
+  assert.ok(src.includes("单轴") && src.includes("整理"));
   for (const forbidden of ["document.", "innerHTML", "dangerouslySetInnerHTML", "localStorage", "sessionStorage", "eval(", "new Function"]) {
     assert.equal(src.includes(forbidden), false, `client.js 不应包含 ${forbidden}`);
   }

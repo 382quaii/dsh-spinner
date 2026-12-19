@@ -63,3 +63,42 @@
 - **P5b 运行态驾驶舱**：新增只读 `/api/spinner/runs`（列出当前 runtime 单例的 run 状态/检查点/事件日志摘要），画布节点叠加状态/耗时/token/失败；human_gate 与 org escalation 等待时顶部横幅；有副作用的控制（pause/resume/step/requestRework/intervene）要确认 + governor。
 - **P5c 编辑画布**：选择模板后拖出节点/连线，每次修改实时 validateIR 报错锚点，草稿保存/导出 IR，撤销重做。
 - 只读扩展：自定义 IR 粘贴/文件只读打开、org 模式只读叠加、小地图/快捷键、布局导出。
+
+---
+
+## v2 追加（2026-12-19，v0.11.0）——按用户四条反馈重做，网格积木与吸附暂缓
+
+用户反馈：①上下左右都能连接；②像 Turing Complete / CAD：线有颜色、工程化图谱；③不要蛇形，像 IDE 一样；④形状不限于长方形。随后补充：形状可用「网格积木（polyomino）」+ 网格吸附，但**先不做 ** `网格 polyomino` 与 `吸附`（对体验改变大，单独 git 提交）。本轮按确认的默认先交付其余全部内容。
+
+### 交付
+
+| 交付物 | 位置 | 说明 |
+|---|---|---|
+| 几何模块（新） | `packages/forge-canvas/geometry.js` | `SHAPE_SPECS / SHAPE_BY_CATEGORY / SHAPE_LABELS / SIDES / SIDE_NORMAL / SIDE_LABELS / WIRE_COLORS / WIRE_LABELS / WIRE_STROKE / WIRE_DASH / wireColorKey / edgeWireMeta / shapePath / pinAnchor / routeAllEdges / roundedOrthoPath / ROUTE_*` |
+| 模型 v2 | `packages/forge-canvas/model.js`、`index.js` | 单轴左→右分层（不用 MAX_COLUMNS 折行）；六形状；四向引脚分配与锚点；边语义色/线宽/虚线；`columns` 列参考线；正交路由结果 `route/routeLength/labelPoint`；`schemaVersion/layoutVersion=2`；导出 `COLUMN_WIDTH/COLUMN_GAP/ROW_GAP/LAYOUT_PADDING` 等 |
+| Client v2 | `ui/client.js` 的 `SpinnerCanvas` 段 | 内联路由副本（拖动实时重算）；矢量形状 + 四向引脚；彩色语义导线 + 圆角正交路径 + 颜色 marker；列参考线与列带；左下可筛选语义图例；右上缩略图（点击跳视口）；悬停/选中淡化无关；拖节点保存；「整理」清布局回单轴自动分层并回 100% 左起点；Inspector 端口侧/颜色、边 wire 详情。新增绘制无新依赖、无 iframe、无 HTML 注入 |
+| 版本 / 文档 | `package.json` → `0.11.0`；`README.md §18`、`docs/P5-canvas.md` v2 追加、本报告 | 说明本次范围与暂缓项 |
+
+**未改**：IR、三模板、方言、契约哈希、governor、runtime、org、P4 设置页；Host API 仍为 5 条，无需新增接口；canvas-layouts.json 格式不变（布局坐标仍是视图元数据）。
+
+### 实测（DSH Desktop，Cua 截屏）
+
+1. 运行中的 DSH 重新装载：先在旧 Host 进程上看到新 Client 请求到旧模型（缺 shape/pins → 无导线）；按既有做法 `plugin_manager set_plugin include:spinner enabled:false→true` 重新装载 Host 后，点刷新即得到 v2 模型（无需重启 DSH）。**提醒：本轮改了 Host 模型代码，使用中若仍见旧折行图，请关→开一次 spinner 插件刷新。**
+2. 打开「画布」→ feature-slice：`11 节点 · 25 边 · 11 列`；100% 从 R0 起单行左→右，无折行；`start` 蓝色描边胶囊、`clarify/write_contract/...` 切角芯片、`route_contract/route_accept` 橙色六边形、`final_join` 圆形、`report` 胶囊；列参考线 R0…；右上缩放条 `− 100% + 适应 100% 整理` 与缩略图（节点缩略 + 视口框）；左下语义图例显示 `string / boolean / number / array / control / 分支条件`。
+3. 导线：绿色（string）、青色粗线（array）、橙色虚线（control）等按语义着色；正交圆角折线绕节点、经过列间通道；分支出口标签贴在直线段（`ready: contract_doc !== ""` 等）；分支备选从六边形下边出线（橙色虚线向下）、进入汇合的 `top` 侧（final_join 顶部端口）。
+4. 平移/点选：拖空白平移到 R4；点「隔离实现功能」→ 节点选中、无关节点/导线淡化；Inspector 显示：形状「切角芯片」、列/坐标 `R4·1346,14`、意图/验收、四向端口（`request`左、`requirements`上、`contract_doc`左、`gate`左；`change_summary`右、`patch_ref`右）等。
+5. 拖动 `implement` 下移约 70px → 导线跟随重路由，顶部出现「布局已保存（仅坐标，不改 IR）」，坐标更新为 `R4·1346,14`，磁盘 canvas-layouts.json 保存 11 个节点坐标；点「整理」→ 顶部「已整理：恢复单轴自动分层」、画布回到 R0 起 100% 单行，布局文件 `layouts:{}`。
+6. 未做/未测：网格吸附、polyomino 涂格、P5b 运行态；未做 Playwright 像素回归。
+
+### 测试
+
+- `test/p5.canvas.test.js`：8 项全部通过（新增几何纯函数测试；v2 模型断言见 README §18.6）。`test/p4.ui.test.js` 版本断言改 0.11.0；`test/dsh-plugin.test.js` 版本断言改 0.11.0。
+- 全套 **298 项：297 通过、1 既有沙箱跳过、0 失败**。
+
+### 与 v2 设计的差异 / 后续
+
+- 设计稿 §4 的「矢量形状」已做（胶囊/切角芯片/六边形/圆/八边形/环形）；用户后来提的「网格积木 polyomino（mask 填格 + 轮廓并集）+ 网格吸附」**未做**，留待下一版单独提交；当前列参考线只作视觉引导不吸附，拖拽是自由坐标。
+- 设计稿中提到的「网格点阵 snap-to-grid、Alt 自由拖」未做；网格背景点阵仅装饰。
+- 设计稿 §5 的性能项部分实现（每节点单条轮廓 path、内联路由复用；未做显式视口裁剪/空间桶；当前三模板 11–19 节点、25–39 边实测流畅）。更大图表的视口裁剪与 LOD 留待后续。
+- P5b 运行态（真实 run 状态、日志、human_gate 横幅）与 P5c 编辑仍属后续；Worker 复用/执行层是 runtime 的另一条线（P6 设计），与本轮画布无关。
+- 本次 commits：见 git log（feat P5a v2）。推送后远端 main 同步。

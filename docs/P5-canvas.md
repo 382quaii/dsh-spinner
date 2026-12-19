@@ -73,3 +73,17 @@
 - `INITIAL fit` 依赖容器尺寸；窗口尺寸变化后需手动点「适应」。
 - `docs/P4-ui.md` 所述「三条路由」已由 P5a 扩为五条；设置页本身行为不变。
 - 后续：P5b 运行态驾驶舱（真实 run 状态/日志/human_gate 横幅，有副作用的控制需确认）、P5c 编辑画布（拖出新节点/连线实时校验/撤销/导出 IR）、org 叠加预览、自定义方言/自定义 IR。
+
+---
+
+## v2 更新（2026-12-19，v0.11.0）——按用户反馈重做（不含网格 polyomino 与吸附）
+
+> 本节覆盖上文 v0.10.0 的布局/形状/导线描述。设计与取舍详见工作区 `dsh-spinner-P5-canvas-v2-design.md` 与 `README.md §18`。本次按用户要求**先不做**「网格 polyomino 形状 + 网格吸附」，其余 v2 内容已交付。
+
+- **不再折行/蛇形**：删除 5 列换行带；改为单轴左→右 rank 列（`COLUMN_WIDTH=224 / COLUMN_GAP=112 / ROW_GAP=36 / LAYOUT_PADDING=56`）。feature-slice = 11 列单行（≈3696×270），repair = 14 列，research = 17 列；长图横向平移/缩略图。
+- **新增 `packages/forge-canvas/geometry.js`**（导出见 README §18.3）：六种矢量形状 path（pill / chip / hex / circle / octagon / ring）、轮廓边四向引脚锚点 `pinAnchor`、语义导线颜色表、正交避障路由 `routeAllEdges`（稀疏栅格 Dijkstra，stub 28px，障碍外扩 10px，转弯代价 26，底部/顶部 loop lane）、`roundedOrthoPath`。
+- **四向引脚**：`node.pins[]` 带 side/offset/x/y/nx/ny/colorKey/color；分支首个有出边出口→右，其余→下/上交替；来源 bottom→目标 top、来源 top→目标 bottom；普通按平均方向；loop 未被占用的端口→bottom。feature-slice 实际用到 top/bottom/left/right 四侧（route_contract.missing bottom → final_join.contract_missing top 等）。
+- **模型 v2**：`schemaVersion=2 / layoutVersion=2`；节点带 `shape/shapeLabel/shapePath/text`；边带 `colorKey/color/strokeWidth/dash/route/routeLength/labelPoint/from.side/to.side`；新增 `columns[] / wireColors / wireLabels / wireStroke / layout`；`stats.loops` 保留。
+- **Client**：内联一份与 geometry 同算法的路由（拖动时本地实时重算全部边，不请求 Host）；节点按 `shapePath` 渲染轮廓 + 四向引脚 + 居中文字 + 错误「!」角标；导线按 `colorKey` 着色/线宽/虚线 + 箭头 marker；列参考线（视觉引导、**不吸附**）；左下语义图例（只列本图用到的线色，可点击筛选）；右上缩略图（点击跳转视口）；悬停/选中淡化无关项；按钮「整理」；初始 100% 贴左起点；Inspector 端口带颜色点与所在侧、边带 wire 详情与长度。
+- **本版未做**：网格积木（polyomino / 填格 mask）形状与「涂格子」编辑、网格吸附（snap 16px）；其它如 P5b 运行态、P5c 编辑连线、undo/redo、键盘快捷键、i18n 同前。
+- **测试**：`test/p5.canvas.test.js` 扩为 8 项（新增几何纯函数测试；v2 模型断言单轴 11 列、六形状映射、四向使用、颜色/线宽/虚线、全边正交路由、loop 回边）。全套 298 项：297 通过 + 1 既有沙箱跳过。真实 DSH Desktop 实测见 `P5-completion-report.md` v2 追加。

@@ -696,12 +696,284 @@
       // =====================================================================
       var CANVAS_TEMPLATE_OPTIONS = [
         ['feature-slice', '功能切片交付'],
-        ['repair-review-merge', '修复审阅合并'],
+        ['repair-review-merge', '修复-评审-合并'],
         ['research-brief', '研究简报']
       ];
       var CANVAS_CAT_LABEL = { atom: '步骤', input: '输入', output: '输出', branch: '分支', join: '汇合', human: '人工', loop: '循环' };
       var CANVAS_CAT_ORDER = ['atom', 'input', 'output', 'branch', 'join', 'human', 'loop'];
-      var CANVAS_EDGE_COLORS = { data: '#94a3b8', branch: '#d97706', join: '#7c3aed', loop: '#ea580c' };
+      var CANVAS_WIRE_ORDER = ['string', 'boolean', 'number', 'array', 'object', 'any', 'control', 'loop'];
+
+      // 浏览器端画布几何（与 packages/forge-canvas/geometry.js 同算法的内联拷贝：四向引脚、矢量形状、正交避障路由）。
+      // 拖动节点时需要用本地坐标实时重算边，不能每次拖动都请求 Host；故此处内联一份无导出纯函数。
+      var CV_STUB = 28;
+      var CV_PAD = 10;
+      var CV_BEND_COST = 26;
+      var CV_DIR_VEC = [{ dx: 1, dy: 0 }, { dx: -1, dy: 0 }, { dx: 0, dy: 1 }, { dx: 0, dy: -1 }];
+      var CV_SIDE_DIR = { right: 0, left: 1, bottom: 2, top: 3 };
+      function cvRound2(v) { return Math.round(v * 100) / 100; }
+      function cvOppositeDir(d) { return d === 0 ? 1 : d === 1 ? 0 : d === 2 ? 3 : 2; }
+      function cvRoundedRectPath(w, h, radius) {
+        var r = Math.max(0, Math.min(radius, w / 2, h / 2));
+        return 'M ' + r + ' 0 H ' + (w - r) + ' A ' + r + ' ' + r + ' 0 0 1 ' + w + ' ' + r + ' V ' + (h - r) + ' A ' + r + ' ' + r + ' 0 0 1 ' + (w - r) + ' ' + h + ' H ' + r + ' A ' + r + ' ' + r + ' 0 0 1 0 ' + (h - r) + ' V ' + r + ' A ' + r + ' ' + r + ' 0 0 1 ' + r + ' 0 Z';
+      }
+      function cvChamferPath(w, h, c) {
+        return 'M ' + c + ' 0 H ' + (w - c) + ' L ' + w + ' ' + c + ' V ' + (h - c) + ' L ' + (w - c) + ' ' + h + ' H ' + c + ' L 0 ' + (h - c) + ' V ' + c + ' Z';
+      }
+      function cvShapePath(shape, w, h) {
+        if (shape === 'pill') return cvRoundedRectPath(w, h, h / 2);
+        if (shape === 'octagon') return cvChamferPath(w, h, 24);
+        if (shape === 'hex') return 'M 34 0 H ' + (w - 34) + ' L ' + w + ' ' + (h / 2) + ' L ' + (w - 34) + ' ' + h + ' H 34 L 0 ' + (h / 2) + ' Z';
+        if (shape === 'circle' || shape === 'ring') {
+          var rx = w / 2, ry = h / 2;
+          return 'M ' + rx + ' 0 A ' + rx + ' ' + ry + ' 0 1 1 ' + rx + ' ' + h + ' A ' + rx + ' ' + ry + ' 0 1 1 ' + rx + ' 0 Z';
+        }
+        return cvChamferPath(w, h, 16);
+      }
+      function cvPinAnchor(shape, w, h, side, t) {
+        var u = Math.max(0, Math.min(1, t));
+        if (shape === 'circle' || shape === 'ring') {
+          var base = side === 'top' ? -Math.PI / 2 : side === 'right' ? 0 : side === 'bottom' ? Math.PI / 2 : Math.PI;
+          var angle = base + (u - 0.5) * 1.2;
+          return { x: cvRound2(w / 2 + (w / 2) * Math.cos(angle)), y: cvRound2(h / 2 + (h / 2) * Math.sin(angle)) };
+        }
+        if (shape === 'pill') {
+          var r = h / 2;
+          if (side === 'left' || side === 'right') {
+            var a2 = (side === 'left' ? Math.PI : 0) + (u - 0.5) * 1.15;
+            return { x: cvRound2(w / 2 + (w / 2) * Math.cos(a2)), y: cvRound2(h / 2 + (h / 2) * Math.sin(a2)) };
+          }
+          return { x: cvRound2(r + (w - 2 * r) * u), y: side === 'top' ? 0 : h };
+        }
+        if (shape === 'hex') {
+          var rr = 34;
+          if (side === 'top' || side === 'bottom') return { x: cvRound2(rr + (w - 2 * rr) * u), y: side === 'top' ? 0 : h };
+          var y = h * (0.10 + 0.80 * u);
+          var inset = rr * (1 - Math.abs((2 * y) / h - 1));
+          return { x: cvRound2(side === 'left' ? inset : w - inset), y: cvRound2(y) };
+        }
+        var c = shape === 'octagon' ? 24 : 16;
+        if (side === 'left' || side === 'right') return { x: side === 'left' ? 0 : w, y: cvRound2(c + (h - 2 * c) * u) };
+        return { x: cvRound2(c + (w - 2 * c) * u), y: side === 'top' ? 0 : h };
+      }
+      function cvUniqSorted(arr) {
+        var a = arr.filter(function (v) { return typeof v === 'number' && isFinite(v); }).sort(function (x, y) { return x - y; });
+        var out = [];
+        for (var i = 0; i < a.length; i += 1) {
+          if (out.length === 0 || Math.abs(out[out.length - 1] - a[i]) > 0.01) out.push(Math.round(a[i] * 100) / 100);
+        }
+        return out;
+      }
+      function cvIndexOfClose(arr, value) {
+        var lo = 0, hi = arr.length - 1;
+        while (lo <= hi) {
+          var mid = (lo + hi) >> 1;
+          var v = arr[mid];
+          if (Math.abs(v - value) <= 0.02) return mid;
+          if (v < value) lo = mid + 1; else hi = mid - 1;
+        }
+        return -1;
+      }
+      function cvSimplify(points) {
+        var dedup = [];
+        for (var i = 0; i < points.length; i += 1) {
+          var p = points[i], last = dedup[dedup.length - 1];
+          if (!last || Math.abs(last.x - p.x) > 0.001 || Math.abs(last.y - p.y) > 0.001) dedup.push({ x: p.x, y: p.y });
+        }
+        var out = [];
+        for (var j = 0; j < dedup.length; j += 1) {
+          var q = dedup[j];
+          while (out.length >= 2) {
+            var a = out[out.length - 2], b = out[out.length - 1];
+            var collinear = (Math.abs(a.x - b.x) < 0.001 && Math.abs(b.x - q.x) < 0.001) || (Math.abs(a.y - b.y) < 0.001 && Math.abs(b.y - q.y) < 0.001);
+            if (!collinear) break;
+            out.pop();
+          }
+          out.push(q);
+        }
+        return out;
+      }
+      function cvFallbackRoute(p1, p2, s1, s2) {
+        var points = cvSimplify([p1, s1, { x: s1.x, y: s2.y }, s2, p2]);
+        var length = 0;
+        for (var i = 1; i < points.length; i += 1) length += Math.abs(points[i].x - points[i - 1].x) + Math.abs(points[i].y - points[i - 1].y);
+        return { points: points, length: cvRound2(length) };
+      }
+      function cvChooseLabelPoint(points, variant) {
+        var segs = [];
+        for (var i = 1; i < points.length; i += 1) segs.push({ i: i, a: points[i - 1], b: points[i], len: Math.abs(points[i].x - points[i - 1].x) + Math.abs(points[i].y - points[i - 1].y) });
+        if (segs.length === 0) return { x: points[0].x, y: points[0].y };
+        var chosen = null;
+        if (variant === 'branch') {
+          for (var j = 0; j < segs.length; j += 1) { if (segs[j].i > 1 && segs[j].len >= 44) { chosen = segs[j]; break; } }
+        }
+        if (!chosen) chosen = segs.reduce(function (best, s) { return s.len > best.len ? s : best; }, segs[0]);
+        return { x: cvRound2((chosen.a.x + chosen.b.x) / 2), y: cvRound2((chosen.a.y + chosen.b.y) / 2) };
+      }
+      function cvRouteOne(ctx, p1, p2, s1, s2, d0, dGoal) {
+        var xs = ctx.xs, ys = ctx.ys, W = ctx.W, H = ctx.H;
+        var six = cvIndexOfClose(xs, s1.x), siy = cvIndexOfClose(ys, s1.y), gix = cvIndexOfClose(xs, s2.x), giy = cvIndexOfClose(ys, s2.y);
+        if (six < 0 || siy < 0 || gix < 0 || giy < 0) return cvFallbackRoute(p1, p2, s1, s2);
+        var startState = (siy * W + six) * 4 + d0;
+        var goalState = (giy * W + gix) * 4 + dGoal;
+        var total = W * H * 4;
+        var dist = new Float64Array(total);
+        for (var z = 0; z < total; z += 1) dist[z] = Infinity;
+        var prev = new Int32Array(total); prev.fill(-1);
+        var heap = [];
+        function push(cost, state) {
+          heap.push([cost, state]);
+          var i = heap.length - 1;
+          while (i > 0) {
+            var p = (i - 1) >> 1;
+            if ((heap[i][0] - heap[p][0]) || (heap[i][1] - heap[p][1]) >= 0) break;
+            var tmp = heap[i]; heap[i] = heap[p]; heap[p] = tmp; i = p;
+          }
+        }
+        function pop() {
+          var top = heap[0], last = heap.pop();
+          if (heap.length > 0) {
+            heap[0] = last;
+            var i = 0;
+            for (;;) {
+              var l = i * 2 + 1, r = l + 1, m = i;
+              if (l < heap.length && ((heap[l][0] - heap[m][0]) || (heap[l][1] - heap[m][1])) < 0) m = l;
+              if (r < heap.length && ((heap[r][0] - heap[m][0]) || (heap[r][1] - heap[m][1])) < 0) m = r;
+              if (m === i) break;
+              var tmp = heap[i]; heap[i] = heap[m]; heap[m] = tmp; i = m;
+            }
+          }
+          return top;
+        }
+        dist[startState] = 0;
+        push(0, startState);
+        var found = false;
+        while (heap.length > 0) {
+          var top = pop(), cost = top[0], state = top[1];
+          if (cost !== dist[state]) continue;
+          if (state === goalState) { found = true; break; }
+          var dir = state & 3;
+          var cell = state >> 2;
+          var iy = Math.floor(cell / W), ix = cell - iy * W;
+          for (var nd = 0; nd < 4; nd += 1) {
+            if (nd === cvOppositeDir(dir)) continue;
+            var v = CV_DIR_VEC[nd], nx = ix + v.dx, ny = iy + v.dy;
+            if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
+            if (ctx.blockedPoint[ny * W + nx]) continue;
+            var blocked;
+            if (nd === 0) blocked = ctx.hBlocked[iy * W + ix];
+            else if (nd === 1) blocked = ctx.hBlocked[iy * W + (ix - 1)];
+            else if (nd === 2) blocked = ctx.vBlocked[iy * W + ix];
+            else blocked = ctx.vBlocked[(iy - 1) * W + ix];
+            if (blocked) continue;
+            var length = Math.abs(xs[nx] - xs[ix]) + Math.abs(ys[ny] - ys[iy]);
+            var nc = cost + length + (nd === dir ? 0 : CV_BEND_COST);
+            var nextState = (ny * W + nx) * 4 + nd;
+            if (nc < dist[nextState] - 1e-9) { dist[nextState] = nc; prev[nextState] = state; push(nc, nextState); }
+          }
+        }
+        if (!found) return cvFallbackRoute(p1, p2, s1, s2);
+        var states = [];
+        for (var s = goalState; s !== -1; s = prev[s]) { states.push(s); if (s === startState) break; }
+        states.reverse();
+        var points = [{ x: p1.x, y: p1.y }];
+        for (var k = 0; k < states.length; k += 1) {
+          var cell2 = states[k] >> 2, iy2 = Math.floor(cell2 / W), ix2 = cell2 - iy2 * W;
+          points.push({ x: xs[ix2], y: ys[iy2] });
+        }
+        points.push({ x: p2.x, y: p2.y });
+        var simple = cvSimplify(points);
+        var totalLen = 0;
+        for (var q = 1; q < simple.length; q += 1) totalLen += Math.abs(simple[q].x - simple[q - 1].x) + Math.abs(simple[q].y - simple[q - 1].y);
+        return { points: simple, length: cvRound2(totalLen) };
+      }
+      function cvRouteAllEdges(nodes, edges) {
+        var byId = {};
+        nodes.forEach(function (n) { byId[n.id] = n; });
+        var bounds = nodes.length ? {
+          minX: Math.min.apply(null, nodes.map(function (n) { return n.x; })),
+          maxX: Math.max.apply(null, nodes.map(function (n) { return n.x + n.width; })),
+          minY: Math.min.apply(null, nodes.map(function (n) { return n.y; })),
+          maxY: Math.max.apply(null, nodes.map(function (n) { return n.y + n.height; }))
+        } : { minX: 0, maxX: 200, minY: 0, maxY: 100 };
+        var obstacles = nodes.map(function (n) { return { l: n.x - CV_PAD, r: n.x + n.width + CV_PAD, t: n.y - CV_PAD, b: n.y + n.height + CV_PAD }; });
+        var xsRaw = [bounds.minX - 52, bounds.maxX + 52], ysRaw = [bounds.minY - 48, bounds.maxY + 48];
+        nodes.forEach(function (n) {
+          xsRaw.push(n.x - 18, n.x - 10 - CV_STUB / 2, n.x + n.width + 18, n.x + n.width + 10 + CV_STUB / 2);
+          ysRaw.push(n.y - 18, n.y - 10 - CV_STUB / 2, n.y + n.height + 18, n.y + n.height + 10 + CV_STUB / 2);
+          (n.pins || []).forEach(function (p) {
+            xsRaw.push(n.x + p.x + p.nx * CV_STUB);
+            ysRaw.push(n.y + p.y + p.ny * CV_STUB);
+          });
+        });
+        for (var li = 0; li <= 3; li += 1) ysRaw.push(bounds.maxY + 44 + li * 24);
+        for (var li2 = 0; li2 <= 2; li2 += 1) ysRaw.push(bounds.minY - 44 - li2 * 24);
+        var nodeXs = cvUniqSorted(nodes.flatMap(function (n) { return [n.x + n.width + 18, n.x - 18]; }));
+        for (var xi = 0; xi + 1 < nodeXs.length; xi += 1) { if (nodeXs[xi + 1] - nodeXs[xi] > 24) xsRaw.push((nodeXs[xi] + nodeXs[xi + 1]) / 2); }
+        var nodeYs = cvUniqSorted(nodes.flatMap(function (n) { return [n.y - 18, n.y + n.height + 18]; }));
+        for (var yi = 0; yi + 1 < nodeYs.length; yi += 1) { if (nodeYs[yi + 1] - nodeYs[yi] > 20) ysRaw.push((nodeYs[yi] + nodeYs[yi + 1]) / 2); }
+        var xs = cvUniqSorted(xsRaw), ys = cvUniqSorted(ysRaw), W = xs.length, H = ys.length;
+        var blockedPoint = new Uint8Array(W * H), hBlocked = new Uint8Array(W * H), vBlocked = new Uint8Array(W * H);
+        for (var iy = 0; iy < H; iy += 1) {
+          for (var ix = 0; ix < W; ix += 1) {
+            for (var oi = 0; oi < obstacles.length; oi += 1) {
+              var o = obstacles[oi];
+              if (xs[ix] > o.l && xs[ix] < o.r && ys[iy] > o.t && ys[iy] < o.b) { blockedPoint[iy * W + ix] = 1; break; }
+            }
+          }
+        }
+        for (var iy2 = 0; iy2 < H; iy2 += 1) {
+          for (var ix2 = 0; ix2 + 1 < W; ix2 += 1) {
+            for (var oh = 0; oh < obstacles.length; oh += 1) {
+              var o2 = obstacles[oh];
+              if (ys[iy2] > o2.t && ys[iy2] < o2.b && xs[ix2 + 1] > o2.l && xs[ix2] < o2.r) { hBlocked[iy2 * W + ix2] = 1; break; }
+            }
+          }
+        }
+        for (var iy3 = 0; iy3 + 1 < H; iy3 += 1) {
+          for (var ix3 = 0; ix3 < W; ix3 += 1) {
+            for (var ov = 0; ov < obstacles.length; ov += 1) {
+              var o3 = obstacles[ov];
+              if (xs[ix3] > o3.l && xs[ix3] < o3.r && ys[iy3 + 1] > o3.t && ys[iy3] < o3.b) { vBlocked[iy3 * W + ix3] = 1; break; }
+            }
+          }
+        }
+        var ctx = { xs: xs, ys: ys, W: W, H: H, blockedPoint: blockedPoint, hBlocked: hBlocked, vBlocked: vBlocked };
+        var out = {};
+        edges.forEach(function (edge) {
+          var fn = byId[edge.from.node], tn = byId[edge.to.node];
+          if (!fn || !tn) return;
+          var fp = null, tp = null;
+          (fn.outputs || []).forEach(function (p) { if (p.name === edge.from.port) fp = p; });
+          (tn.inputs || []).forEach(function (p) { if (p.name === edge.to.port) tp = p; });
+          if (!fp || !tp) return;
+          var p1 = { x: fn.x + fp.x, y: fn.y + fp.y }, p2 = { x: tn.x + tp.x, y: tn.y + tp.y };
+          var s1 = { x: p1.x + fp.nx * CV_STUB, y: p1.y + fp.ny * CV_STUB }, s2 = { x: p2.x + tp.nx * CV_STUB, y: p2.y + tp.ny * CV_STUB };
+          var route = cvRouteOne(ctx, p1, p2, s1, s2, CV_SIDE_DIR[fp.side] || 0, cvOppositeDir(CV_SIDE_DIR[tp.side] === undefined ? 1 : CV_SIDE_DIR[tp.side]));
+          if (!route) return;
+          var labelPoint = (edge.variant === 'branch' || edge.variant === 'loop') ? cvChooseLabelPoint(route.points, edge.variant) : null;
+          out[edge.id] = { points: route.points, length: route.length, labelPoint: labelPoint };
+        });
+        return out;
+      }
+      function cvRoundedOrthoPath(points, radius) {
+        if (!points || points.length === 0) return '';
+        if (points.length === 1) return 'M ' + points[0].x + ' ' + points[0].y;
+        var r0 = radius || 8;
+        var d = 'M ' + points[0].x + ' ' + points[0].y;
+        for (var i = 1; i < points.length - 1; i += 1) {
+          var prev = points[i - 1], cur = points[i], next = points[i + 1];
+          var v1x = cur.x - prev.x, v1y = cur.y - prev.y, v2x = next.x - cur.x, v2y = next.y - cur.y;
+          var len1 = Math.abs(v1x) + Math.abs(v1y), len2 = Math.abs(v2x) + Math.abs(v2y);
+          var r = Math.min(r0, len1 / 2, len2 / 2);
+          if (r <= 0.5) { d += ' L ' + cur.x + ' ' + cur.y; continue; }
+          var a = { x: cur.x - (v1x === 0 ? 0 : (v1x > 0 ? 1 : -1) * r), y: cur.y - (v1y === 0 ? 0 : (v1y > 0 ? 1 : -1) * r) };
+          var b = { x: cur.x + (v2x === 0 ? 0 : (v2x > 0 ? 1 : -1) * r), y: cur.y + (v2y === 0 ? 0 : (v2y > 0 ? 1 : -1) * r) };
+          d += ' L ' + a.x + ' ' + a.y + ' Q ' + cur.x + ' ' + cur.y + ' ' + b.x + ' ' + b.y;
+        }
+        var last = points[points.length - 1];
+        d += ' L ' + last.x + ' ' + last.y;
+        return d;
+      }
 
       var CANVAS_CSS = [
         '.sp-cv-root{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;color:var(--dsw-alias-label-primary,#1f2328);font-size:13px;line-height:1.5;background:var(--dsw-alias-bg-base,#f8fafc);}',
@@ -711,7 +983,7 @@
         '.sp-cv-select{width:auto;min-width:168px;padding:4px 8px;font-size:12px;}',
         '.sp-cv-spacer{flex:1 1 auto;}',
         '.sp-cv-body{flex:1 1 auto;display:flex;min-height:0;min-width:0;position:relative;}',
-        '.sp-cv-viewport{position:relative;flex:1 1 auto;min-width:0;overflow:hidden;background-color:var(--dsw-alias-bg-base,#f8fafc);background-image:radial-gradient(circle,rgba(127,127,127,.24) 1px,transparent 1.2px);background-size:22px 22px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;}',
+        '.sp-cv-viewport{position:relative;flex:1 1 auto;min-width:0;overflow:hidden;background-color:var(--dsw-alias-bg-base,#f8fafc);background-image:radial-gradient(circle,rgba(127,127,127,.16) 1px,transparent 1.2px);background-size:22px 22px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;}',
         '.sp-cv-viewport.panning{cursor:grabbing;}',
         '.sp-cv-svg{display:block;width:100%;height:100%;}',
         '.sp-cv-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;}',
@@ -724,34 +996,52 @@
         '.sp-cv-ports{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;}',
         '.sp-cv-port-col{border:1px solid var(--dsw-alias-border-l1,#e5e7eb);border-radius:8px;padding:6px 8px;background:var(--dsw-alias-bg-layer-2,#f9fafb);min-width:0;}',
         '.sp-cv-port-col .hd{font-weight:600;margin-bottom:2px;color:var(--dsw-alias-label-secondary,#6b7280);}',
-        '.sp-cv-port-col .it{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+        '.sp-cv-port-col .it{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:4px;}',
+        '.sp-cv-port-dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:0 0 auto;}',
         '.sp-cv-errline{display:flex;gap:6px;align-items:flex-start;border-radius:8px;padding:6px 8px;font-size:11.5px;background:rgba(185,28,28,.07);color:var(--dsw-alias-state-error-primary,#b91c1c);border:1px solid rgba(185,28,28,.22);cursor:pointer;text-align:left;width:100%;font-family:inherit;line-height:1.45;}',
         '.sp-cv-errline.warn{background:rgba(180,83,9,.08);color:#b45309;border-color:rgba(180,83,9,.25);}',
         '.sp-cv-raw{max-height:220px;font-size:11px;}',
-        '.sp-cv-node{cursor:default;}',
-        '.sp-cv-node-bg{fill:var(--dsw-alias-bg-layer-1,#ffffff);stroke:var(--dsw-alias-border-l2,#94a3b8);stroke-width:1.2;filter:drop-shadow(0 1px 2px rgba(0,0,0,.12));}',
-        '.sp-cv-node:hover .sp-cv-node-bg{stroke:var(--sp-cat,#64748b);}',
-        '.sp-cv-node.selected .sp-cv-node-bg{stroke:var(--dsw-alias-brand-primary,#2563eb);stroke-width:2.2;}',
-        '.sp-cv-node.has-error .sp-cv-node-bg{stroke:var(--dsw-alias-state-error-primary,#b91c1c);stroke-width:2;}',
-        '.sp-cv-node-title{font-size:12.5px;font-weight:650;fill:var(--dsw-alias-label-primary,#111827);}',
-        '.sp-cv-node-sub{font-size:9.8px;fill:var(--dsw-alias-label-secondary,#64748b);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}',
-        '.sp-cv-node-badge{font-size:9.3px;fill:var(--dsw-alias-label-secondary,#64748b);}',
-        '.sp-cv-node-err{font-size:9.5px;fill:var(--dsw-alias-state-error-primary,#b91c1c);font-weight:600;}',
-        '.sp-cv-port{fill:var(--dsw-alias-bg-layer-1,#ffffff);stroke:var(--sp-cat,#64748b);stroke-width:1.4;}',
-        '.sp-cv-edge{fill:none;stroke:#94a3b8;stroke-width:1.4;}',
-        '.sp-cv-edge.branch{stroke:#d97706;stroke-width:1.6;stroke-dasharray:5 4;}',
-        '.sp-cv-edge.join{stroke:#7c3aed;stroke-width:1.5;}',
-        '.sp-cv-edge.loop{stroke:#ea580c;stroke-width:1.8;stroke-dasharray:8 4;}',
-        '.sp-cv-edge.selected{stroke:var(--dsw-alias-brand-primary,#2563eb);stroke-width:2.4;stroke-dasharray:none;}',
-        '.sp-cv-edge-hit{fill:none;stroke:transparent;stroke-width:14;pointer-events:stroke;cursor:pointer;}',
-        '.sp-cv-edge-label-bg{fill:var(--dsw-alias-bg-base,#ffffff);stroke:var(--dsw-alias-border-l1,#d1d5db);stroke-width:1;}',
-        '.sp-cv-edge-label{font-size:9.5px;fill:var(--dsw-alias-label-secondary,#475569);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}',
+        '.sp-cv-node{cursor:grab;}',
+        '.sp-cv-node-bg{fill:var(--dsw-alias-bg-layer-1,#ffffff);stroke:var(--sp-cat,#64748b);stroke-width:1.6;filter:drop-shadow(0 1px 2px rgba(0,0,0,.12));transition:stroke-width .1s,opacity .12s;}',
+        '.sp-cv-node:hover .sp-cv-node-bg{stroke-width:2.4;}',
+        '.sp-cv-node.selected .sp-cv-node-bg{stroke:var(--dsw-alias-brand-primary,#2563eb);stroke-width:2.8;}',
+        '.sp-cv-node.has-error .sp-cv-node-bg{stroke:var(--dsw-alias-state-error-primary,#b91c1c);stroke-width:2.2;}',
+        '.sp-cv-node.dim{opacity:.18;}',
+        '.sp-cv-node-title{font-size:12px;font-weight:650;fill:var(--dsw-alias-label-primary,#111827);}',
+        '.sp-cv-node-title.on-dark{fill:#ffffff;}',
+        '.sp-cv-node-sub{font-size:9.2px;fill:var(--dsw-alias-label-secondary,#64748b);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}',
+        '.sp-cv-node-sub.on-dark{fill:rgba(255,255,255,.85);}',
+        '.sp-cv-node-badge{font-size:8.6px;fill:var(--dsw-alias-label-secondary,#64748b);}',
+        '.sp-cv-node-badge.on-dark{fill:rgba(255,255,255,.85);}',
+        '.sp-cv-node-err{font-size:9.5px;fill:var(--dsw-alias-state-error-primary,#b91c1c);font-weight:650;}',
+        '.sp-cv-pin{stroke:var(--dsw-alias-bg-layer-1,#ffffff);stroke-width:1.3;}',
+        '.sp-cv-pin.out{stroke-width:1.1;}',
+        '.sp-cv-edge{fill:none;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;opacity:.92;transition:opacity .12s;}',
+        '.sp-cv-edge.dim{opacity:.1;}',
+        '.sp-cv-edge.selected{stroke:var(--dsw-alias-brand-primary,#2563eb) !important;stroke-width:3 !important;stroke-dasharray:none !important;opacity:1;filter:drop-shadow(0 0 3px rgba(37,99,235,.55));}',
+        '.sp-cv-edge.focus{opacity:1;}',
+        '.sp-cv-edge-hit{fill:none;stroke:transparent;stroke-width:16;pointer-events:stroke;cursor:pointer;}',
+        '.sp-cv-edge-label-bg{fill:var(--dsw-alias-bg-layer-1,#ffffff);stroke:var(--dsw-alias-border-l1,#d1d5db);stroke-width:1;opacity:.96;}',
+        '.sp-cv-edge-label{font-size:9.5px;fill:var(--dsw-alias-label-primary,#334155);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:600;}',
+        '.sp-cv-edge-label-group.dim{opacity:.1;}',
+        '.sp-cv-colband{fill:rgba(127,127,127,.035);}',
+        '.sp-cv-colband.alt{fill:rgba(127,127,127,.065);}',
+        '.sp-cv-collabel{font-size:10px;fill:var(--dsw-alias-label-secondary,#94a3b8);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.5px;}',
+        '.sp-cv-colguide{stroke:var(--dsw-alias-border-l1,#e5e7eb);stroke-width:1;stroke-dasharray:3 5;opacity:.55;}',
         '.sp-cv-cat-atom{--sp-cat:#64748b;} .sp-cv-cat-input{--sp-cat:#0284c7;} .sp-cv-cat-output{--sp-cat:#0f766e;} .sp-cv-cat-branch{--sp-cat:#d97706;} .sp-cv-cat-join{--sp-cat:#7c3aed;} .sp-cv-cat-human{--sp-cat:#db2777;} .sp-cv-cat-loop{--sp-cat:#ea580c;}',
-        '.sp-cv-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--sp-cat,#64748b);margin-right:4px;}',
-        '.sp-cv-legend{position:absolute;left:12px;bottom:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;max-width:calc(100% - 260px);padding:5px 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1,#e5e7eb);background:var(--dsw-alias-bg-layer-1,#ffffff);opacity:.94;font-size:11px;color:var(--dsw-alias-label-secondary,#64748b);pointer-events:none;}',
-        '.sp-cv-zoom{position:absolute;right:12px;top:12px;display:flex;gap:4px;align-items:center;padding:4px;border-radius:10px;border:1px solid var(--dsw-alias-border-l1,#e5e7eb);background:var(--dsw-alias-bg-layer-1,#ffffff);box-shadow:0 2px 8px rgba(0,0,0,.12);z-index:2;}',
+        '.sp-cv-legend{position:absolute;left:12px;bottom:12px;display:flex;gap:4px 6px;flex-wrap:wrap;align-items:center;max-width:calc(100% - 230px);padding:5px 8px;border-radius:10px;border:1px solid var(--dsw-alias-border-l1,#e5e7eb);background:var(--dsw-alias-bg-layer-1,#ffffff);opacity:.96;font-size:10.5px;color:var(--dsw-alias-label-secondary,#64748b);z-index:2;}',
+        '.sp-cv-leg-btn{display:inline-flex;align-items:center;gap:4px;padding:1px 5px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#64748b);cursor:pointer;font-size:10.5px;font-family:inherit;}',
+        '.sp-cv-leg-btn:hover{background:var(--dsw-alias-bg-layer-2,#f1f5f9);}',
+        '.sp-cv-leg-btn.on{border-color:var(--dsw-alias-brand-primary,#2563eb);color:var(--dsw-alias-brand-primary,#2563eb);font-weight:650;}',
+        '.sp-cv-leg-line{display:inline-block;width:18px;height:0;border-top:2.5px solid #64748b;}',
+        '.sp-cv-zoom{position:absolute;right:12px;top:12px;display:flex;gap:4px;align-items:center;padding:4px;border-radius:10px;border:1px solid var(--dsw-alias-border-l1,#e5e7eb);background:var(--dsw-alias-bg-layer-1,#ffffff);box-shadow:0 2px 8px rgba(0,0,0,.12);z-index:3;}',
         '.sp-cv-zoom .sp-btn{padding:2px 8px;font-size:11px;}',
         '.sp-cv-zoom-val{font-size:11px;min-width:38px;text-align:center;color:var(--dsw-alias-label-secondary,#64748b);font-variant-numeric:tabular-nums;}',
+        '.sp-cv-minimap{position:absolute;right:12px;top:56px;width:176px;height:108px;border-radius:10px;border:1px solid var(--dsw-alias-border-l1,#e5e7eb);background:var(--dsw-alias-bg-layer-1,#ffffff);box-shadow:0 2px 8px rgba(0,0,0,.1);z-index:2;opacity:.95;overflow:hidden;cursor:pointer;padding:4px;}',
+        '.sp-cv-minimap svg{display:block;width:100%;height:100%;}',
+        '.sp-cv-mini-node{fill:var(--sp-cat,#64748b);opacity:.75;}',
+        '.sp-cv-mini-view{fill:rgba(37,99,235,.08);stroke:var(--dsw-alias-brand-primary,#2563eb);stroke-width:1.5;vector-effect:non-scaling-stroke;}',
+        '.sp-cv-mini-title{position:absolute;left:8px;top:4px;font-size:9px;color:var(--dsw-alias-label-secondary,#94a3b8);pointer-events:none;}',
         '.sp-cv-hint{font-size:11px;color:var(--dsw-alias-label-secondary,#64748b);margin:0;}',
         '.sp-cv-chiprow{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}',
         '.sp-cv-statgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;font-size:12px;}',
@@ -762,47 +1052,8 @@
 
       function canvasTruncate(text, max) {
         var s = String(text === undefined || text === null ? '' : text);
+        if (max <= 0) return '';
         return s.length > max ? s.slice(0, max - 1) + '…' : s;
-      }
-      function canvasAnchorY(count, index) {
-        if (!count || count <= 1) return 0.5;
-        return 0.26 + 0.48 * (Math.max(0, Math.min(count - 1, index)) / (count - 1));
-      }
-      function canvasAnchorPoint(node, portName, isInput, hintIndex) {
-        var ports = isInput ? node.inputs : node.outputs;
-        var idx = -1;
-        for (var i = 0; i < ports.length; i += 1) { if (ports[i].name === portName) { idx = i; break; } }
-        if (idx < 0 && typeof hintIndex === 'number' && hintIndex >= 0) idx = hintIndex;
-        if (idx < 0) idx = 0;
-        return { x: isInput ? node.x : node.x + node.width, y: node.y + node.height * canvasAnchorY(ports.length, idx) };
-      }
-      function canvasEdgeGeometry(edge, nodeMap) {
-        var from = nodeMap[edge.from.node];
-        var to = nodeMap[edge.to.node];
-        if (!from || !to) return null;
-        var p1 = canvasAnchorPoint(from, edge.from.port, false, edge.fromPortIndex);
-        var p2 = canvasAnchorPoint(to, edge.to.port, true, edge.toPortIndex);
-        var dx = Math.abs(p2.x - p1.x);
-        if (p2.x < p1.x + 24) {
-          var bend = edge.variant === 'loop' ? 58 : 34;
-          var bx1 = p1.x + Math.min(90, dx * 0.5 + 30);
-          var bx2 = p2.x - Math.min(90, dx * 0.5 + 30);
-          return {
-            d: 'M ' + p1.x + ' ' + p1.y + ' C ' + bx1 + ' ' + (p1.y + bend) + ', ' + bx2 + ' ' + (p2.y + bend) + ', ' + p2.x + ' ' + p2.y,
-            labelX: (p1.x + 3 * bx1 + 3 * bx2 + p2.x) / 8,
-            labelY: (p1.y + 3 * (p1.y + bend) + 3 * (p2.y + bend) + p2.y) / 8
-          };
-        }
-        var off = Math.max(30, dx * 0.38);
-        var cx = p1.x + off;
-        var cy = p1.y;
-        var ex = p2.x - off;
-        var ey = p2.y;
-        return {
-          d: 'M ' + p1.x + ' ' + p1.y + ' C ' + cx + ' ' + cy + ', ' + ex + ' ' + ey + ', ' + p2.x + ' ' + p2.y,
-          labelX: (p1.x + 3 * cx + 3 * ex + p2.x) / 8,
-          labelY: (p1.y + 3 * cy + 3 * ey + p2.y) / 8
-        };
       }
 
       function SpinnerCanvas() {
@@ -816,7 +1067,9 @@
         var error = errorState[0], setError = errorState[1];
         var selectionState = useState(null);
         var selection = selectionState[0], setSelection = selectionState[1];
-        var viewState = useState({ x: 24, y: 24, k: 0.8 });
+        var hoverState = useState(null);
+        var hover = hoverState[0], setHover = hoverState[1];
+        var viewState = useState({ x: 24, y: 24, k: 1 });
         var view = viewState[0], setView = viewState[1];
         var positionsState = useState({});
         var positions = positionsState[0], setPositions = positionsState[1];
@@ -824,34 +1077,29 @@
         var note = noteState[0], setNote = noteState[1];
         var panningState = useState(false);
         var panning = panningState[0], setPanning = panningState[1];
+        var filterState = useState(null);
+        var wireFilter = filterState[0], setWireFilter = filterState[1];
         var vpRef = useRef(null);
         var positionsRef = useRef({});
         var dragRef = useRef(null);
         var panRef = useRef(null);
         var requestSeq = useRef(0);
-        var pendingFit = useRef(null);
 
+        function startView(model) {
+          var b = model && model.bounds ? model.bounds : { minX: 0, minY: 0 };
+          return { x: Math.round(24 - b.minX), y: Math.round(24 - b.minY), k: 1 };
+        }
         function fitCanvas(model, overrides) {
           var vp = vpRef.current;
           if (!vp || !model || !model.nodes || model.nodes.length === 0) return;
           var w = vp.clientWidth || 900;
           var h = vp.clientHeight || 620;
-          var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-          model.nodes.forEach(function (n) {
-            var p = overrides && overrides[n.id] ? overrides[n.id] : n;
-            minX = Math.min(minX, p.x);
-            minY = Math.min(minY, p.y);
-            maxX = Math.max(maxX, p.x + n.width);
-            maxY = Math.max(maxY, p.y + n.height);
-          });
-          if (!isFinite(minX)) return;
-          var pad = 44;
-          var bw = maxX - minX + pad * 2;
-          var bh = maxY - minY + pad * 2;
-          var k = Math.min(w / bw, h / bh, 1);
-          k = Math.max(0.25, Math.min(2, Math.round(k * 100) / 100));
-          var x = (w - bw * k) / 2 - (minX - pad) * k;
-          var y = (h - bh * k) / 2 - (minY - pad) * k;
+          var b = model.bounds || { minX: 0, minY: 0, width: 800, height: 400 };
+          // bounds 已含路由/循环 lane；拖动后用节点实际范围兜底。
+          var k = Math.min(w / (b.width + 20), h / (b.height + 20), 1);
+          k = Math.max(0.2, Math.min(2, Math.round(k * 100) / 100));
+          var x = (w - b.width * k) / 2 - b.minX * k;
+          var y = (h - b.height * k) / 2 - b.minY * k;
           setView({ x: Math.round(x), y: Math.round(y), k: k });
         }
 
@@ -868,9 +1116,11 @@
             panRef.current = null;
             setPositions({});
             setSelection(null);
+            setHover(null);
+            setWireFilter(null);
             setCanvas(res.canvas);
             setLoading(false);
-            pendingFit.current = res.canvas;
+            setView(startView(res.canvas));
           }, function (e) {
             if (seq !== requestSeq.current) return;
             setLoading(false);
@@ -879,17 +1129,6 @@
         }, []);
 
         useEffect(function () { loadCanvas(templateId); }, [templateId, loadCanvas]);
-
-        useEffect(function () {
-          if (pendingFit.current && vpRef.current) {
-            var model = pendingFit.current;
-            var timer = setTimeout(function () {
-              pendingFit.current = null;
-              fitCanvas(model, positionsRef.current);
-            }, 30);
-            return function () { clearTimeout(timer); };
-          }
-        }, [canvas]);
 
         useEffect(function () {
           var el = vpRef.current;
@@ -901,7 +1140,7 @@
             var my = ev.clientY - rect.top;
             var factor = Math.exp(-ev.deltaY * 0.0015);
             setView(function (v) {
-              var k2 = Math.max(0.25, Math.min(2.5, v.k * factor));
+              var k2 = Math.max(0.2, Math.min(2.5, v.k * factor));
               var wx = (mx - v.x) / v.k;
               var wy = (my - v.y) / v.k;
               return { x: mx - wx * k2, y: my - wy * k2, k: k2 };
@@ -916,10 +1155,21 @@
           var w = vp ? vp.clientWidth : 800;
           var h = vp ? vp.clientHeight : 600;
           setView(function (v) {
-            var k = Math.max(0.25, Math.min(2.5, v.k * factor));
+            var k = Math.max(0.2, Math.min(2.5, v.k * factor));
             var wx = (w / 2 - v.x) / v.k;
             var wy = (h / 2 - v.y) / v.k;
             return { x: w / 2 - wx * k, y: h / 2 - wy * k, k: k };
+          });
+        }
+        function zoomTo(k) {
+          var vp = vpRef.current;
+          var w = vp ? vp.clientWidth : 800;
+          var h = vp ? vp.clientHeight : 600;
+          setView(function (v) {
+            var k2 = Math.max(0.2, Math.min(2.5, k));
+            var wx = (w / 2 - v.x) / v.k;
+            var wy = (h / 2 - v.y) / v.k;
+            return { x: w / 2 - wx * k2, y: h / 2 - wy * k2, k: k2 };
           });
         }
         function doFit() { if (canvas) fitCanvas(canvas, positions); }
@@ -944,9 +1194,9 @@
         function resetLayout() {
           api(API.canvasLayout, { template: templateId, clear: true }).then(function () {
             loadCanvas(templateId);
-            setNote('已重排：恢复自动分层');
+            setNote('已整理：恢复单轴自动分层');
           }, function (e) {
-            setNote('重排失败：' + errText(e));
+            setNote('整理失败：' + errText(e));
           });
         }
 
@@ -992,6 +1242,18 @@
           dragRef.current = null;
           if (d.moved) saveLayout();
         }
+        function onMiniClick(ev) {
+          var el = ev.currentTarget;
+          var rect = el.getBoundingClientRect();
+          if (!rect.width || !rect.height || !canvas) return;
+          var b = canvas.bounds;
+          var wx = b.minX + (ev.clientX - rect.left) / rect.width * b.width;
+          var wy = b.minY + (ev.clientY - rect.top) / rect.height * b.height;
+          var vp = vpRef.current;
+          var w = vp ? vp.clientWidth : 900;
+          var h = vp ? vp.clientHeight : 620;
+          setView(function (v) { return { x: w / 2 - wx * v.k, y: h / 2 - wy * v.k, k: v.k }; });
+        }
 
         function rawBlock(obj) {
           return h('details', { className: 'sp-details sp-cv-raw' },
@@ -1004,7 +1266,10 @@
             return h('div', { className: 'sp-cv-port-col', key: prefix },
               h('div', { className: 'hd' }, title + ' ' + ports.length),
               ports.length > 0 ? ports.map(function (p) {
-                return h('div', { key: prefix + p.name, className: 'it', title: p.name + ': ' + p.type + (p.required ? '（必填）' : '') }, (p.required ? '* ' : '') + p.name + ' : ' + p.type);
+                return h('div', { key: prefix + p.name, className: 'it', title: p.name + ': ' + p.type + (p.required ? '（必填）' : '') + ' · ' + (p.sideLabel || p.side) + '侧' },
+                  h('span', { className: 'sp-cv-port-dot', style: { background: p.color || '#64748b' } }),
+                  h('span', null, (p.required ? '* ' : '') + p.name + ' : ' + p.type + ' · ' + (p.sideLabel || p.side))
+                );
               }) : h('div', { className: 'sp-small' }, '无')
             );
           }
@@ -1024,7 +1289,8 @@
           var warns = (canvas ? canvas.validation.warnings : []).filter(function (w) { return w.nodeId === node.id; });
           var kv = [];
           kv.push(h('dt', { key: 'dt-kind' }, 'kind'), h('dd', { key: 'dd-kind' }, node.kind + (node.impl ? ' · ' + node.impl : '')));
-          kv.push(h('dt', { key: 'dt-layer' }, '层 / 坐标'), h('dd', { key: 'dd-layer' }, 'L' + node.layer + ' · ' + Math.round(node.x) + ', ' + Math.round(node.y)));
+          kv.push(h('dt', { key: 'dt-shape' }, '形状'), h('dd', { key: 'dd-shape' }, node.shapeLabel || node.shape));
+          kv.push(h('dt', { key: 'dt-layer' }, '列 / 坐标'), h('dd', { key: 'dd-layer' }, 'R' + node.layer + ' · ' + Math.round(node.x) + ', ' + Math.round(node.y)));
           kv.push(h('dt', { key: 'dt-role' }, '角色 / 裁判'), h('dd', { key: 'dd-role' }, (node.roleName || node.role || '—') + (node.isJudge ? ' · ★ judge' : '')));
           if (node.join) kv.push(h('dt', { key: 'dt-join' }, 'join'), h('dd', { key: 'dd-join' }, JSON.stringify(node.join)));
           if (node.onError) kv.push(h('dt', { key: 'dt-onerr' }, 'onError'), h('dd', { key: 'dd-onerr' }, JSON.stringify(node.onError)));
@@ -1049,7 +1315,7 @@
             ) : null,
             h('div', { className: 'sp-cv-sec' }, '节点字段'),
             h('dl', { className: 'sp-cv-kv' }, kv),
-            h('div', { className: 'sp-cv-sec' }, '端口（Schema）'),
+            h('div', { className: 'sp-cv-sec' }, '端口（Schema · 四向引脚）'),
             portCols(node),
             node.cases && node.cases.length ? h('div', null,
               h('div', { className: 'sp-cv-sec' }, '分支条件'),
@@ -1069,14 +1335,16 @@
           return h('div', null,
             h('h3', { className: 'sp-cv-ins-title' }, '边 ', h('span', { className: 'sp-pill accent' }, edge.id), h('span', { className: 'sp-pill' }, edge.variant)),
             h('dl', { className: 'sp-cv-kv' },
-              h('dt', null, 'from'), h('dd', { className: 'sp-mono' }, edge.from.node + '.' + edge.from.port),
-              h('dt', null, 'to'), h('dd', { className: 'sp-mono' }, edge.to.node + '.' + edge.to.port),
+              h('dt', null, 'from'), h('dd', { className: 'sp-mono' }, edge.from.node + '.' + edge.from.port + (edge.from.side ? ' [' + edge.from.side + ' 侧]' : '')),
+              h('dt', null, 'to'), h('dd', { className: 'sp-mono' }, edge.to.node + '.' + edge.to.port + (edge.to.side ? ' [' + edge.to.side + ' 侧]' : '')),
               h('dt', null, 'kind'), h('dd', null, edge.kind),
+              h('dt', null, 'wire'), h('dd', null, h('span', { className: 'sp-cv-port-dot', style: { background: edge.color || '#64748b', marginRight: '4px' } }), (edge.colorKey || 'any') + ' · ' + (edge.strokeWidth || 1.5) + 'px' + (edge.dash ? ' · 虚线' : '')),
+              h('dt', null, 'length'), h('dd', null, edge.routeLength !== undefined && edge.routeLength !== null ? String(Math.round(canvasRouteLength(edge.id))) + ' px' : '—'),
               edge.condition !== null ? h('dt', null, 'condition') : null,
               edge.condition !== null ? h('dd', { className: 'sp-mono' }, edge.condition) : null,
               h('dt', null, 'label'), h('dd', null, edge.label || '—')
             ),
-            h('p', { className: 'sp-cv-hint' }, edge.variant === 'branch' ? '分支边：来自分支节点的控制输出，按条件选择走哪条边。' : edge.variant === 'loop' ? '循环回边：回到 loop 控制器，受终止条件 / 最大迭代 / 预算约束。' : edge.variant === 'join' ? '汇合入边：进入 join 节点，按 join.strategy 与 outputMapping 汇总。' : '数据边：上游输出端口 → 下游输入端口。'),
+            h('p', { className: 'sp-cv-hint' }, edge.variant === 'branch' ? '分支边（control / 橙色虚线）：来自分支节点的控制输出，按条件选择走哪条边；标签贴在出口第一段直线。' : edge.variant === 'loop' ? '循环回边（loop / 红色长虚线）：回到 loop 控制器，受终止条件 / 最大迭代 / 预算约束。' : '数据边：按源端口类型着色（string 绿 / boolean 蓝 / number 琥珀 / array 青粗 / object 紫 / any 灰），沿正交通道避障走线。'),
             rawBlock(edge.raw)
           );
         }
@@ -1091,10 +1359,10 @@
             h('div', { className: 'sp-cv-statgrid' },
               h('div', { className: 'cell' }, h('div', { className: 'n' }, String(stats.nodes)), h('div', { className: 'k' }, '节点')),
               h('div', { className: 'cell' }, h('div', { className: 'n' }, String(stats.edges)), h('div', { className: 'k' }, '边')),
-              h('div', { className: 'cell' }, h('div', { className: 'n' }, String(stats.layers)), h('div', { className: 'k' }, '层（含回边）')),
+              h('div', { className: 'cell' }, h('div', { className: 'n' }, String(stats.layers)), h('div', { className: 'k' }, '列（左→右单轴）')),
               h('div', { className: 'cell' }, h('div', { className: 'n' }, stats.branches + ' / ' + stats.joins + ' / ' + stats.humanGates), h('div', { className: 'k' }, '分支 / 汇合 / 人工'))
             ),
-            h('p', { className: 'sp-cv-hint' }, '点击节点或边查看详情。滚轮缩放；拖动空白平移；拖节点调整布局（坐标存到插件存储，不改 IR / 契约哈希）。'),
+            h('p', { className: 'sp-cv-hint' }, '单轴 IDE 式分层（不折行/不蛇形）；四向引脚；矢量形状；彩色语义导线 + 正交避障走线。点击节点或边查看；悬停淡化无关项；滚轮缩放；拖空白平移；拖节点调整布局（仅坐标）；左下语义图例可点击筛选导线。'),
             c.validation.errors.length > 0 || c.validation.warnings.length > 0 ? h('div', null,
               h('div', { className: 'sp-cv-sec' }, '校验诊断（点击定位到节点）'),
               c.validation.errors.map(function (e) { return errorRow(e, false); }),
@@ -1110,7 +1378,7 @@
               h('div', { className: 'sp-cv-sec' }, '循环'),
               c.loops.map(function (l) {
                 return h('div', { key: l.controller + '-' + (l.id || ''), className: 'sp-small' },
-                  (l.id || l.controller) + ' · ' + (l.termination && l.termination.expression ? l.termination.expression : '无终止表达式') + ' · max ' + String(l.maxIterations ?? '—')
+                  (l.id || l.controller) + ' · ' + (l.termination && l.termination.expression ? l.termination.expression : '无终止表达式') + ' · max ' + String(l.maxIterations === null || l.maxIterations === undefined ? '—' : l.maxIterations)
                 );
               })
             ) : null,
@@ -1119,7 +1387,9 @@
               h('dt', null, 'contractHash'), h('dd', { className: 'sp-mono', style: { wordBreak: 'break-all' } }, c.contractHash || '—'),
               h('dt', null, 'irDigest'), h('dd', { className: 'sp-mono', style: { wordBreak: 'break-all' } }, c.irDigest || '—'),
               h('dt', null, 'manifest'), h('dd', null, String(c.template.manifestId || '—') + ' · v' + String(c.template.version || '—') + ' · ' + String(c.template.layer || '—'))
-            )
+            ),
+            h('div', { className: 'sp-cv-sec' }, '布局说明'),
+            h('div', { className: 'sp-small' }, '当前版本：单轴左→右分层 + 四向端口 + 矢量形状 + 彩色正交导线。网格积木形状与网格吸附按约定暂缓，下一版单独做。')
           );
         }
 
@@ -1131,7 +1401,7 @@
             onChange: function (ev) { setTemplateId(ev.target.value); }
           }, CANVAS_TEMPLATE_OPTIONS.map(function (o) { return h('option', { key: o[0], value: o[0] }, o[1] + '（' + o[0] + '）'); })),
           canvas ? h('span', { className: 'sp-pill ' + (canvas.validation.ok ? 'ok' : 'err') }, canvas.validation.ok ? '校验通过' : '校验失败 · ' + canvas.validation.errors.length) : null,
-          canvas ? h('span', { className: 'sp-pill' }, canvas.stats.nodes + ' 节点 · ' + canvas.stats.edges + ' 边') : null,
+          canvas ? h('span', { className: 'sp-pill' }, canvas.stats.nodes + ' 节点 · ' + canvas.stats.edges + ' 边 · ' + canvas.stats.layers + ' 列') : null,
           canvas ? h('span', { className: 'sp-small sp-mono', title: canvas.contractHash || '' }, fmtHash(canvas.contractHash)) : null,
           h('span', { className: 'sp-cv-spacer' }),
           note ? h('span', { className: 'sp-small' }, note) : null,
@@ -1140,74 +1410,163 @@
 
         var nodesView = [];
         var nodeMap = {};
+        var routes = {};
         var edgesView = [];
         var edgeLabels = [];
+        var miniNodes = [];
         if (canvas) {
           nodesView = canvas.nodes.map(function (n) { return positions[n.id] ? Object.assign({}, n, positions[n.id]) : n; });
           nodesView.forEach(function (n) { nodeMap[n.id] = n; });
-          edgesView = canvas.edges.map(function (edge) {
-            var geo = canvasEdgeGeometry(edge, nodeMap);
-            if (!geo) return null;
+          routes = cvRouteAllEdges(nodesView, canvas.edges);
+        }
+        function routeOf(edge) {
+          var r = routes[edge.id];
+          if (r) return r;
+          if (edge.route && edge.route.length >= 2) return { points: edge.route, length: edge.routeLength || 0, labelPoint: edge.labelPoint || null };
+          return null;
+        }
+        function canvasRouteLength(edgeId) {
+          var e = canvas ? canvas.edges.filter(function (x) { return x.id === edgeId; })[0] : null;
+          if (!e) return 0;
+          var r = routeOf(e);
+          return r ? r.length : 0;
+        }
+
+        // 悬停/选中焦点：只亮相关节点与边，其余淡化。
+        var focus = canvas ? (hover || selection) : null;
+        var focusNodes = null, focusEdges = null;
+        if (canvas && focus) {
+          focusNodes = {}; focusEdges = {};
+          if (focus.type === 'node') {
+            focusNodes[focus.id] = true;
+            canvas.edges.forEach(function (e) {
+              if (e.from.node === focus.id || e.to.node === focus.id) { focusEdges[e.id] = true; focusNodes[e.from.node] = true; focusNodes[e.to.node] = true; }
+            });
+          } else if (focus.type === 'edge') {
+            focusEdges[focus.id] = true;
+            var fe = canvas.edges.filter(function (e) { return e.id === focus.id; })[0];
+            if (fe) { focusNodes[fe.from.node] = true; focusNodes[fe.to.node] = true; }
+          }
+        }
+        function isDimNode(id) { return !!(focusNodes && !focusNodes[id]); }
+        function isDimEdge(e) { return !!(focusEdges && !focusEdges[e.id]) || !!(wireFilter && e.colorKey !== wireFilter); }
+
+        if (canvas) {
+          canvas.edges.forEach(function (edge) {
+            var r = routeOf(edge);
+            if (!r || !r.points || r.points.length < 2) return;
+            var d = cvRoundedOrthoPath(r.points, 8);
             var active = selection && selection.type === 'edge' && selection.id === edge.id;
+            var dim = isDimEdge(edge);
+            var focused = focusEdges && focusEdges[edge.id] && !dim;
+            var labelPoint = r.labelPoint || (edge.variant === 'branch' || edge.variant === 'loop' ? cvChooseLabelPoint(r.points, edge.variant) : null);
             var labelNode = null;
-            if ((edge.variant === 'branch' || edge.variant === 'loop') && edge.label) {
-              var txt = canvasTruncate(edge.label, 30);
-              var lw = Math.max(24, txt.length * 6.1 + 12);
-              labelNode = h('g', { key: 'lab', pointerEvents: 'none' },
-                h('rect', { x: geo.labelX - lw / 2, y: geo.labelY - 8, width: lw, height: 16, rx: 4, className: 'sp-cv-edge-label-bg' }),
-                h('text', { x: geo.labelX, y: geo.labelY + 3.2, textAnchor: 'middle', className: 'sp-cv-edge-label' }, txt)
+            if ((edge.variant === 'branch' || edge.variant === 'loop') && edge.label && labelPoint) {
+              var txt = canvasTruncate(edge.label, 34);
+              var lw = Math.max(24, txt.length * 5.9 + 12);
+              labelNode = h('g', { key: 'lab', className: 'sp-cv-edge-label-group' + (dim ? ' dim' : ''), pointerEvents: 'none' },
+                h('rect', { x: labelPoint.x - lw / 2, y: labelPoint.y - 8, width: lw, height: 16, rx: 4, className: 'sp-cv-edge-label-bg' }),
+                h('text', { x: labelPoint.x, y: labelPoint.y + 3.2, textAnchor: 'middle', className: 'sp-cv-edge-label' }, txt)
               );
             }
             if (labelNode) edgeLabels.push(labelNode);
-            return h('g', { key: edge.id },
-              h('path', { className: 'sp-cv-edge-hit', d: geo.d, onPointerDown: function (ev) { ev.stopPropagation(); }, onClick: function (ev) { ev.stopPropagation(); setSelection({ type: 'edge', id: edge.id }); } }),
-              h('path', { className: 'sp-cv-edge ' + edge.variant + (active ? ' selected' : ''), d: geo.d, markerEnd: 'url(#sp-arrow-' + edge.variant + ')' })
-            );
+            edgesView.push(h('g', { key: edge.id },
+              h('path', {
+                className: 'sp-cv-edge-hit', d: d,
+                onPointerDown: function (ev) { ev.stopPropagation(); },
+                onPointerEnter: function () { setHover({ type: 'edge', id: edge.id }); },
+                onPointerLeave: function () { setHover(null); },
+                onClick: function (ev) { ev.stopPropagation(); setSelection({ type: 'edge', id: edge.id }); }
+              }),
+              h('path', {
+                className: 'sp-cv-edge' + (active ? ' selected' : '') + (dim ? ' dim' : '') + (focused ? ' focus' : ''),
+                d: d,
+                style: { stroke: edge.color || '#64748b', strokeWidth: active ? 3 : (edge.strokeWidth || 1.7), strokeDasharray: active ? 'none' : (edge.dash || undefined) },
+                markerEnd: 'url(#sp-arrow-' + edge.colorKey + ')'
+              })
+            ));
           });
         }
         var nodesEls = nodesView.map(function (node) {
           var selected = selection && selection.type === 'node' && selection.id === node.id;
-          var cls = 'sp-cv-node sp-cv-cat-' + node.category + (selected ? ' selected' : '') + (node.errorCount > 0 ? ' has-error' : '');
-          var badgeText = node.badges && node.badges.length
-            ? node.badges.map(function (b) { return b.id === 'judge' ? '★ judge' : (b.id === 'loop' ? '↺ ' + b.label : b.label); }).join(' · ')
-            : (node.inputs.length + ' in · ' + node.outputs.length + ' out');
-          var dots = [];
-          node.inputs.forEach(function (p, i) { dots.push(h('circle', { key: 'pin-' + p.name, cx: 0, cy: canvasAnchorY(node.inputs.length, i) * node.height, r: 2.6, className: 'sp-cv-port' })); });
-          node.outputs.forEach(function (p, i) { dots.push(h('circle', { key: 'pout-' + p.name, cx: node.width, cy: canvasAnchorY(node.outputs.length, i) * node.height, r: 2.6, className: 'sp-cv-port' })); });
+          var cls = 'sp-cv-node sp-cv-cat-' + node.category + (selected ? ' selected' : '') + (node.errorCount > 0 ? ' has-error' : '') + (isDimNode(node.id) ? ' dim' : '');
+          var t = node.text || { cx: node.width / 2, titleY: 30, idY: 47, badgeY: 64, showBadge: true, titleMax: 13, subMax: 20, badgeMax: 26 };
+          var badges = (node.badges || []).map(function (b) { return b.id === 'judge' ? '★ judge' : (b.id === 'loop' ? '↺ ' + b.label : b.label); });
+          var badgeText = badges.length ? badges.join(' · ') : (node.inputs.length + ' in · ' + node.outputs.length + ' out');
+          var pins = node.pins || [];
+          var pinEls = pins.map(function (p) {
+            return h('circle', { key: (p.dir || 'in') + '-' + p.name, cx: p.x, cy: p.y, r: p.dir === 'out' ? 3.4 : 3.1, fill: p.color || '#64748b', className: 'sp-cv-pin ' + (p.dir || 'in') },
+              h('title', null, (p.dir === 'out' ? '输出 ' : '输入 ') + p.name + ' : ' + p.type + (p.sideLabel ? ' · ' + p.sideLabel + '侧' : ''))
+            );
+          });
+          var textCls = '';
           return h('g', {
             key: node.id, className: cls, transform: 'translate(' + node.x + ' ' + node.y + ')',
             onPointerDown: function (ev) { nodeDown(ev, node); },
             onPointerMove: function (ev) { nodeMove(ev, node); },
             onPointerUp: function (ev) { nodeUp(ev, node); },
             onPointerCancel: function (ev) { nodeUp(ev, node); },
+            onPointerEnter: function () { setHover({ type: 'node', id: node.id }); },
+            onPointerLeave: function () { setHover(null); },
             onClick: function (ev) { ev.stopPropagation(); setSelection({ type: 'node', id: node.id }); }
           },
-            h('title', null, node.id + ' · ' + node.label + (node.intent && node.intent.goal ? '\n' + node.intent.goal : '')),
-            h('rect', { className: 'sp-cv-node-bg', x: 0, y: 0, width: node.width, height: node.height, rx: 10 }),
-            h('rect', { x: 0, y: 0, width: 5, height: node.height, rx: 2.5, fill: 'var(--sp-cat)' }),
-            h('text', { x: 14, y: 22, className: 'sp-cv-node-title' }, canvasTruncate(node.label, 13)),
-            h('text', { x: 14, y: 38, className: 'sp-cv-node-sub' }, canvasTruncate(node.id, 26)),
-            h('text', { x: 14, y: 56, className: 'sp-cv-node-badge' }, canvasTruncate(badgeText, 28)),
-            node.errorCount > 0 ? h('text', { x: 14, y: 73, className: 'sp-cv-node-err' }, '⚠ ' + node.errorCount + ' 个校验问题') : null,
-            dots
+            h('title', null, node.id + ' · ' + node.label + (node.shapeLabel ? ' · ' + node.shapeLabel : '') + (node.intent && node.intent.goal ? '\n' + node.intent.goal : '')),
+            h('path', { className: 'sp-cv-node-bg', d: node.shapePath || cvShapePath(node.shape, node.width, node.height) }),
+            h('text', { x: t.cx, y: t.titleY, textAnchor: 'middle', className: 'sp-cv-node-title' + textCls }, canvasTruncate(node.label, t.titleMax || 13)),
+            h('text', { x: t.cx, y: t.idY, textAnchor: 'middle', className: 'sp-cv-node-sub' + textCls }, canvasTruncate(node.id, t.subMax || 20)),
+            t.showBadge ? h('text', { x: t.cx, y: t.badgeY || 66, textAnchor: 'middle', className: 'sp-cv-node-badge' + textCls }, canvasTruncate(badgeText, t.badgeMax || 26)) : null,
+            node.errorCount > 0 ? h('g', null,
+              h('circle', { cx: node.width - 10, cy: 10, r: 8, fill: '#dc2626' }),
+              h('text', { x: node.width - 10, y: 13.4, textAnchor: 'middle', fontSize: 11, fontWeight: 700, fill: '#ffffff' }, '!')
+            ) : null,
+            pinEls
           );
         });
 
         var svg = null;
         if (canvas) {
+          var usedWireKeys = {};
+          canvas.edges.forEach(function (e) { usedWireKeys[e.colorKey] = true; });
+          var wireColors = canvas.wireColors || {};
+          var markers = Object.keys(wireColors).map(function (key) {
+            return h('marker', { key: key, id: 'sp-arrow-' + key, viewBox: '0 0 10 10', refX: 9.4, refY: 5, markerWidth: 6.5, markerHeight: 6.5, orient: 'auto-start-reverse' },
+              h('path', { d: 'M 0 0.5 L 10 5 L 0 9.5 z', fill: wireColors[key] })
+            );
+          });
+          var colEls = (canvas.columns || []).map(function (c, i) {
+            return h('g', { key: c.label || i },
+              h('rect', { className: 'sp-cv-colband' + (i % 2 ? ' alt' : ''), x: c.x, y: c.top, width: c.width, height: c.height, rx: 10 }),
+              h('line', { className: 'sp-cv-colguide', x1: c.x - 20, y1: c.top, x2: c.x - 20, y2: c.bottom }),
+              h('text', { className: 'sp-cv-collabel', x: c.x + 2, y: c.top - 8 }, c.label)
+            );
+          });
           svg = h('svg', {
             className: 'sp-cv-svg', role: 'img', 'aria-label': 'dsh-spinner 只读编排画布 ' + canvas.template.name,
             onPointerDown: onSvgPointerDown, onPointerMove: onSvgPointerMove, onPointerUp: endPan, onPointerCancel: endPan
           },
-            h('defs', null, Object.keys(CANVAS_EDGE_COLORS).map(function (v) {
-              return h('marker', { key: v, id: 'sp-arrow-' + v, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
-                h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: CANVAS_EDGE_COLORS[v] })
-              );
-            })),
+            h('defs', null, markers),
             h('g', { transform: 'translate(' + view.x + ' ' + view.y + ') scale(' + view.k + ')' },
+              h('g', { className: 'sp-cv-columns' }, colEls),
               h('g', { className: 'sp-cv-edges' }, edgesView),
               h('g', { className: 'sp-cv-nodes' }, nodesEls),
               h('g', { className: 'sp-cv-edge-labels', pointerEvents: 'none' }, edgeLabels)
+            )
+          );
+        }
+
+        var miniMap = null;
+        if (canvas) {
+          var mb = canvas.bounds;
+          var vpNow = vpRef.current;
+          var vpw = vpNow ? vpNow.clientWidth : 900;
+          var vph = vpNow ? vpNow.clientHeight : 620;
+          var wl = (0 - view.x) / view.k, wt = (0 - view.y) / view.k;
+          var ww = vpw / view.k, wh = vph / view.k;
+          miniMap = h('div', { className: 'sp-cv-minimap', title: '全景缩略图：点击跳转视口' },
+            h('div', { className: 'sp-cv-mini-title' }, '全景 · 点击跳转'),
+            h('svg', { viewBox: mb.minX + ' ' + mb.minY + ' ' + mb.width + ' ' + mb.height, preserveAspectRatio: 'xMidYMid meet', onClick: onMiniClick },
+              nodesView.map(function (n) { return h('rect', { key: n.id, className: 'sp-cv-mini-node sp-cv-cat-' + n.category, x: n.x, y: n.y, width: n.width, height: n.height, rx: 6 }); }),
+              h('rect', { className: 'sp-cv-mini-view', x: wl, y: wt, width: ww, height: wh })
             )
           );
         }
@@ -1221,18 +1580,24 @@
           else inspector = overviewInspector(canvas);
         }
 
+        var wireKeys = canvas ? CANVAS_WIRE_ORDER.filter(function (k) { return usedWireKeys[k]; }) : [];
         var legend = canvas ? h('div', { className: 'sp-cv-legend' },
-          CANVAS_CAT_ORDER.map(function (c) {
-            return h('span', { key: c, className: 'sp-cv-cat-' + c }, h('span', { className: 'sp-cv-dot' }), CANVAS_CAT_LABEL[c]);
+          wireKeys.map(function (k) {
+            var col = (canvas.wireColors || {})[k] || '#64748b';
+            var on = wireFilter === k;
+            return h('button', { key: k, type: 'button', className: 'sp-cv-leg-btn' + (on ? ' on' : ''), title: '点击只看 ' + k + ' 导线，再点取消', onClick: function () { setWireFilter(on ? null : k); } },
+              h('span', { className: 'sp-cv-leg-line', style: { borderTopColor: col, borderTopStyle: canvas.edges.some(function (e) { return e.colorKey === k && e.dash; }) ? 'dashed' : 'solid' } }),
+              (canvas.wireLabels && canvas.wireLabels[k]) || k
+            );
           })
         ) : null;
         var zoomBox = canvas ? h('div', { className: 'sp-cv-zoom' },
           h('button', { type: 'button', className: 'sp-btn', title: '缩小', onClick: function () { zoomBy(1 / 1.2); } }, '−'),
           h('span', { className: 'sp-cv-zoom-val' }, Math.round(view.k * 100) + '%'),
           h('button', { type: 'button', className: 'sp-btn', title: '放大', onClick: function () { zoomBy(1.2); } }, '+'),
-          h('button', { type: 'button', className: 'sp-btn', title: '适应视图', onClick: doFit }, '适应'),
-          h('button', { type: 'button', className: 'sp-btn', title: '恢复 100%', onClick: function () { setView({ x: 24, y: 24, k: 1 }); } }, '100%'),
-          h('button', { type: 'button', className: 'sp-btn', title: '清除保存的布局并回到自动分层', onClick: resetLayout }, '重排')
+          h('button', { type: 'button', className: 'sp-btn', title: '适应视图（总览）', onClick: doFit }, '适应'),
+          h('button', { type: 'button', className: 'sp-btn', title: '回到 100%', onClick: function () { zoomTo(1); } }, '100%'),
+          h('button', { type: 'button', className: 'sp-btn', title: '清除保存的坐标并回到单轴自动分层', onClick: resetLayout }, '整理')
         ) : null;
 
         return h('div', { className: 'sp-cv-root' },
@@ -1247,7 +1612,8 @@
               ) : null,
               svg,
               legend,
-              zoomBox
+              zoomBox,
+              miniMap
             ),
             inspector ? h('aside', { className: 'sp-cv-inspector' }, inspector) : null
           )
