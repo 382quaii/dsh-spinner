@@ -12,6 +12,7 @@ import { evaluateOutputMapping } from "./mapping.js";
 import { validateOrg } from "../core-contracts/validate-org.js";
 import { createOrgState, orgRoleForNode } from "../forge-org/state.js";
 import { normalizeContractTestsOptions, runContractTests, collectContractTests } from "./contractTests.js";
+import { normalizeTokenDeviationOptions, resolveTokenEstimates, buildTokenDeviationReport } from "./tokenDeviation.js";
 
 let SEQ = 0;
 
@@ -90,7 +91,8 @@ export function createRuntime(defaults = {}) {
       requireWired: o.requireWired !== false,
       input: o.input && typeof o.input === "object" ? structuredClone(o.input) : {},
       now: o.now,
-      contractTests: normalizeContractTestsOptions(o.contractTests)
+      contractTests: normalizeContractTestsOptions(o.contractTests),
+      tokenDeviation: normalizeTokenDeviationOptions(o.tokenDeviation)
     };
   }
 
@@ -175,6 +177,24 @@ export function createRuntime(defaults = {}) {
     total.tokens += tokens;
     total.cost += cost;
     total.calls += calls;
+    // A2：按节点聚合实际 usage（供 token 偏差实测）；提示词/补全 token 可选（适配器上报）。
+    const nodes = run.state.usage.nodes ?? (run.state.usage.nodes = {});
+    const nu = nodes[nodeId] ?? (nodes[nodeId] = { tokens: 0, cost: 0, calls: 0, promptTokens: 0, completionTokens: 0, hasPromptTokens: false });
+    nu.tokens += tokens;
+    nu.cost += cost;
+    nu.calls += calls;
+    if (usage.promptTokens !== undefined && usage.promptTokens !== null) {
+      const pt = Number(usage.promptTokens);
+      if (Number.isFinite(pt) && pt >= 0) {
+        nu.promptTokens += pt;
+        nu.hasPromptTokens = true;
+      }
+    }
+    if (usage.completionTokens !== undefined && usage.completionTokens !== null) {
+      const ct = Number(usage.completionTokens);
+      if (Number.isFinite(ct) && ct >= 0) nu.completionTokens += ct;
+    }
+    refreshTokenDeviation(run);
     for (const loopId of run.nodeLoops.get(nodeId) ?? []) {
       if (!run.state.usage.loops[loopId]) run.state.usage.loops[loopId] = { tokens: 0, cost: 0, calls: 0 };
       run.state.usage.loops[loopId].tokens += tokens;
@@ -742,6 +762,19 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
     return run.contractTestsPromise;
   }
 
+  function refreshTokenDeviation(run) {
+    const opts = run.tokenDeviationOptions;
+    if (!opts || !opts.enabled) return;
+    run.state.tokenDeviation = buildTokenDeviationReport({
+      enabled: true,
+      templateId: run.ir?.manifest?.id ?? null,
+      dialect: opts.dialect,
+      targetTolerance: opts.target,
+      estimates: run.tokenDeviationEstimates,
+      usageNodes: run.state.usage.nodes
+    });
+  }
+
   // ---- main loop ----
   async function drive(runId) {
     const run = getRun(runId);
@@ -818,6 +851,9 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
     const state = createInitialState(ir, { runId, budget, startedAt });
     if (ir.org && typeof ir.org === "object") state.org = createOrgState(ir.org);
     state.contractTests = initialContractTestsState(ir, o.contractTests);
+    const tdOptions = o.tokenDeviation;
+    const tdEstimates = tdOptions.enabled ? resolveTokenEstimates(ir, tdOptions) : { ok: false, error: { code: "TOKEN_DEVIATION_DISABLED", message: "tokenDeviation 已禁用" } };
+    state.tokenDeviation = buildTokenDeviationReport({ enabled: tdOptions.enabled, templateId: ir.manifest?.id ?? null, dialect: tdOptions.dialect, targetTolerance: tdOptions.target, estimates: tdEstimates, usageNodes: state.usage.nodes });
     const loopInfo = buildLoopInfo(ir);
     const loopDefs = new Map();
     for (const info of loopInfo.values()) loopDefs.set(info.id, info.def);
@@ -855,7 +891,9 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
       drivePromise: null,
       contractTestsOptions: o.contractTests,
       contractTestsPromise: null,
-      contractTestsAbort: null
+      contractTestsAbort: null,
+      tokenDeviationOptions: tdOptions,
+      tokenDeviationEstimates: tdEstimates
     };
     runs.set(runId, run);
     emit(run, { type: "run/started", manifestId: ir.manifest?.id ?? null, status: "running" });

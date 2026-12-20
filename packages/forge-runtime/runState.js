@@ -48,7 +48,7 @@ export function createInitialState(ir, { runId, budget, startedAt }) {
     activeMs: 0,
     nodes,
     loops: {},
-    usage: { total: { tokens: 0, cost: 0, calls: 0 }, loops: {} },
+    usage: { total: { tokens: 0, cost: 0, calls: 0 }, loops: {}, nodes: {} },
     budget: { ...budget },
     iteration: 0,
     reason: null,

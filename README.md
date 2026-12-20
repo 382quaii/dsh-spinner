@@ -1067,3 +1067,12 @@ s.retryCount 本轮重试次数；不重试外部取消/预算耗尽/onError=def
 - 错误码：`CONTRACT_TEST_TIMEOUT` / `CONTRACT_TEST_ERROR` / `CONTRACT_TEST_BAD_RESULT` / `CONTRACT_TEST_ABORTED`；配置非法（policy/timeoutMs/runner）在 start 处抛 TypeError。
 - 测试：新增 `test/p7.contract-tests.test.js` 10 项（内置 runner 三模板、归一化/计数、注入 runner 三形式与 ctx、超时、取消、选项校验、runtime record/fail、无声明/disabled/autoRun:false+step+注入 runner、stop 取消）。全套 **317 项：316 通过 + 1 项既有沙箱用例跳过 + 0 失败**。详细：`docs/P7-contract-tests.md`。
 - 未做：真实模型/命令 runner 本体（由调用方注入）；失败自动触发返工/回滚（Sprint B）。
+
+---
+
+## P7 · A2（v0.16.0）：token 估算 vs 实际 usage 偏差实测
+
+- 新增 packages/forge-runtime/tokenDeviation.js（normalizeTokenDeviationOptions / resolveTokenEstimates / buildTokenDeviationReport / aggregateTokenDeviation / TOKEN_DEVIATION_TARGET=0.2），经 forge-runtime/index.js 导出；详见 docs/P7-token-deviation.md。
+- 估算：默认用编译器节点级 prompt token 估算（compile(ir, dialect).nodes[].tokenEstimate；默认 deepseek），可 tokenDeviation.estimates/ total 显式覆盖。实际：适配器 ctx.consume({tokens,promptTokens?,completionTokens?,calls?,cost?})，runtime 在 state.usage.nodes[nodeId] 聚合；偏差优先 promptTokens，否则退回 tokens（basis total/mixed）；withinTarget = absDeviation <= 0.2（含边界）；无可比用量 no-usage、未声明可编译 unavailable、禁用 disabled。
+- start(ir,{tokenDeviation?}) 初始写入 state.tokenDeviation；每次 consume 重算；随 state(id)/getRunSnapshot 可读；不改调度/预算/事件；aggregateTokenDeviation 可按模板/方言/节点跨 run 聚合，只计 measured。
+- 测试 test/p7.token-deviation.test.js 9 项（全部假 usage，无真实模型调用）；全套 326 项：325 通过 + 1 既有沙箱跳过。

@@ -29,6 +29,14 @@ export {
   DEFAULT_CONTRACT_TEST_TIMEOUT_MS,
   CONTRACT_TEST_ERROR_CODES
 } from "./contractTests.js";
+export {
+  normalizeTokenDeviationOptions,
+  resolveTokenEstimates,
+  buildTokenDeviationReport,
+  aggregateTokenDeviation,
+  TOKEN_DEVIATION_TARGET,
+  TOKEN_DEVIATION_INFO
+} from "./tokenDeviation.js";
 
 import { createRuntime } from "./runtime.js";
 
