@@ -1108,3 +1108,12 @@ s.retryCount 本轮重试次数；不重试外部取消/预算耗尽/onError=def
 - STARTER_TEMPLATES（src/dsh/plugin.js）与 STARTER_TEMPLATE_IDS（src/dsh/preferences.js）扩为 8 个：feature-slice / repair-review-merge / research-brief / bug-fix / code-review / docs-refresh / api-design / release-notes；DSH 工具、P4 设置页工作台/模板页、画布模板下拉、/api/spinner/* 均可选到新模板。
 - 测试更新：p1.templates / p4.ui / dsh-plugin 模板清单断言；全套 349 项：348 通过 + 1 既有沙箱跳过 + 0 失败。
 - 未做：其余 12 个模板（下一批）；新模板暂未纳入 P1 三模板的契约哈希白名单（p1.contract 仅保留旧黄金值）。
+
+---
+
+## P7 · 三层抽象可执行（v0.20.0）
+
+- 新增 packages/forge-authoring/flatten.js：flattenIR / hasBlockNodes；block/coarse 节点按 definitions[ref] 递归展开为原子子图；inject/export 同名端口映射（多个同名端口自动扇出）；扁平 id outer__inner__leaf；错误 FORGE_E_FLATTEN_FAILED；不改入参。
+- 编译器 compile()：含块 IR 先扁平化再净化/渲染，契约哈希仍基于原始根 IR，八方言 contractHash 不变；runtime start()：含块 IR 展开为 execIr（createInitialState/buildLoopInfo/nodeMap/planWiring 都用扁平图），原 IR 不修改。
+- 新增内置组合块 packages/forge-authoring/builtin-blocks.js：block.review（2 原子：逐项检查→汇总评审结论；inject subject，export report/verdict）、block.test-fix（3 原子：分析失败→worktree 修复补回归测试→验证；inject failure，export patch/test_report）；withBuiltinBlocks(ir) 合并 definitions 的深拷贝、builtinBlockIds()；authoring 入口导出。用法：先 const ir = withBuiltinBlocks(userIr) 再 validate/compile/start。
+- 测试 test/p7.blocks.test.js 5 项全过（内置块、flatten、错误路径、八方言编译哈希不变、runtime 展开执行完成）；全套 354 项：353 通过 + 1 既有沙箱跳过；README/ docs/P7-blocks.md。

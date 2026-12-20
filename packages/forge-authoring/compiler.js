@@ -9,6 +9,7 @@ import { canonicalJson, contractCore, contractHash } from "./contract.js";
 import { BUILTIN_DIALECT_IDS, loadDialects } from "./dialects/index.js";
 import { sanitizeIntentText } from "./sanitize.js";
 import { validateIntentShape } from "./lint.js";
+import { flattenIR, hasBlockNodes } from "./flatten.js";
 
 export const AUTHORING_VERSION = "1.0.0";
 export const MAX_NEGATIVE_INSTRUCTIONS = 2;
@@ -147,6 +148,13 @@ export function compile(ir, dialectId, options = {}) {
     errors.push(...validation.errors);
     return fail();
   }
+  // 三层抽象：block/coarse 节点在编译前展开为原子子图；契约哈希仍基于原始根 IR（含块边界的契约）。
+  let compileIr = ir;
+  if (hasBlockNodes(ir)) {
+    const flat = flattenIR(ir);
+    if (!flat.ok) { errors.push(...flat.errors); return fail(); }
+    compileIr = flat.ir;
+  }
 
   // ② 方言注册表。
   let registry;
@@ -178,7 +186,7 @@ export function compile(ir, dialectId, options = {}) {
 
   // ③ 净化 intent（逐节点）。
   const prepared = [];
-  ir.nodes.forEach((node, index) => {
+  compileIr.nodes.forEach((node, index) => {
     if (node.intent === undefined) return;
     const shape = validateIntentShape(node);
     if (!shape.ok) {

@@ -13,6 +13,7 @@ import { validateOrg } from "../core-contracts/validate-org.js";
 import { createOrgState, orgRoleForNode } from "../forge-org/state.js";
 import { tallyCouncilVotes } from "../forge-org/council.js";
 import { normalizeOrgWiring, initOrgWiringState, hasPendingOrgGate, classifyHumanDecision } from "./orgWiring.js";
+import { flattenIR, hasBlockNodes } from "../forge-authoring/flatten.js";
 import { normalizeContractTestsOptions, runContractTests, collectContractTests } from "./contractTests.js";
 import { normalizeTokenDeviationOptions, resolveTokenEstimates, buildTokenDeviationReport } from "./tokenDeviation.js";
 
@@ -843,8 +844,14 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
       throw err;
     }
     const o = resolveRunOptions(options);
+    // 三层抽象：block/coarse 节点在执行前展开为原子子图（运行时只调度原子/系统节点）。
+    const flatRes = hasBlockNodes(ir) ? flattenIR(ir) : null;
+    if (flatRes && !flatRes.ok) {
+      throw new RuntimeError("FORGE_E_FLATTEN_FAILED", `块展开失败（${flatRes.errors.length} 个错误）：${flatRes.errors[0]?.message ?? ""}`, { diagnostics: flatRes.errors });
+    }
+    const execIr = flatRes ? flatRes.ir : ir;
     if (o.requireWired) {
-      const wiringPlan = planWiring(ir, { adapters: o.adapters, concurrency: o.lease?.concurrency ?? 4 });
+      const wiringPlan = planWiring(execIr, { adapters: o.adapters, concurrency: o.lease?.concurrency ?? 4 });
       if (!wiringPlan.canRun) {
         const msg = wiringPlan.unwired.map((u) => `${u.nodeId}: ${u.reason}`).join("；");
         throw new RuntimeError("UNWIRED_NODES", `存在未接线节点，拒绝启动：${msg}`, { wiringPlan });
@@ -854,7 +861,7 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
     const clock = () => nowMs(o.clock ?? (o.now !== undefined ? () => o.now : undefined));
     const startedAt = clock();
     const budget = resolveBudget(ir, { budget: o.budget, lease: o.lease });
-    const state = createInitialState(ir, { runId, budget, startedAt });
+    const state = createInitialState(execIr, { runId, budget, startedAt });
     if (ir.org && typeof ir.org === "object") state.org = createOrgState(ir.org);
     const orgWiring = o.orgWiring;
     if (state.org && orgWiring.enabled) initOrgWiringState(state.org);
@@ -862,7 +869,7 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
     const tdOptions = o.tokenDeviation;
     const tdEstimates = tdOptions.enabled ? resolveTokenEstimates(ir, tdOptions) : { ok: false, error: { code: "TOKEN_DEVIATION_DISABLED", message: "tokenDeviation 已禁用" } };
     state.tokenDeviation = buildTokenDeviationReport({ enabled: tdOptions.enabled, templateId: ir.manifest?.id ?? null, dialect: tdOptions.dialect, targetTolerance: tdOptions.target, estimates: tdEstimates, usageNodes: state.usage.nodes });
-    const loopInfo = buildLoopInfo(ir);
+    const loopInfo = buildLoopInfo(execIr);
     const loopDefs = new Map();
     for (const info of loopInfo.values()) loopDefs.set(info.id, info.def);
     const nodeLoops = new Map();
@@ -876,7 +883,8 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
     }
     const run = {
       runId,
-      ir,
+      ir: execIr,
+      sourceIr: ir,
       state,
       adapters: o.adapters,
       onEvent: o.onEvent,
@@ -885,7 +893,7 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
       initialInput: o.input,
       autoRun: o.autoRun,
       requireWired: o.requireWired,
-      nodeMap: new Map((ir.nodes ?? []).map((n) => [n.id, n])),
+      nodeMap: new Map((execIr.nodes ?? []).map((n) => [n.id, n])),
       loopInfo,
       loopDefs,
       nodeLoops,
