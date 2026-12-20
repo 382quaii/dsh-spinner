@@ -113,7 +113,7 @@ test("overview：插件元数据 / 八方言 / 三模板 / 五模式 / 能力地
     const o = api.overview();
     assert.equal(o.ok, true);
     assert.equal(o.plugin.name, "dsh-spinner");
-  assert.equal(o.plugin.version, "0.17.0");
+  assert.equal(o.plugin.version, "0.18.0");
     assert.deepEqual(o.plugin.tools, [...SPINNER_TOOL_NAMES]);
     assert.deepEqual(o.dialects.map((d) => d.id), [...BUILTIN_DIALECT_IDS]);
     assert.equal(o.dialects.length, 8);

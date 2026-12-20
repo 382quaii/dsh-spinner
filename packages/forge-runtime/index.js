@@ -42,6 +42,7 @@ export {
   workerSessionsFile,
   createWorkerSessionManager
 } from "./workerSessions.js";
+export { normalizeOrgWiring, initOrgWiringState, hasPendingOrgGate, classifyHumanDecision } from "./orgWiring.js";
 
 import { createRuntime } from "./runtime.js";
 
@@ -61,3 +62,4 @@ export const getRunSnapshot = singleton.getRunSnapshot;
 export const requestRework = singleton.requestRework;
 export const intervene = singleton.intervene;
 export const switchOrg = singleton.switchOrg;
+export const tallyCouncil = singleton.tallyCouncil;

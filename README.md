@@ -1086,3 +1086,15 @@ s.retryCount 本轮重试次数；不重试外部取消/预算耗尽/onError=def
 - 持久化：file 指定 JSON（推荐 workerSessionsFile() = <DSH_HOME|~/.dsh>/storages/dsh-spinner/worker-sessions.json）；默认 create {key,turns,meta}、默认 serialize JSON 往返、默认 restore 浅克隆+key；支持自定义 serialize/restore；原子写（tmp+rename）；损坏文件 onError(load) 回退空库；恢复/序列化失败 onError 且不挂节点。
 - createSubagentAdapter：若 sessions.acquire 存在则整次 run 在租约内执行并注入 ctx.workerKey/ctx.workerSession（跨 run 延续）；旧的 createWorkerSessionPool（无 acquire）行为不变。
 - 测试 test/p7.worker-sessions.test.js 9 项全过（持久化跨 manager、FIFO/不同 key 并行、排队取消、失败仍持久化、自定义序列化/损坏回退、选项/close、适配器跨 run、并发 run 排队）；全套 335 项：334 通过 + 1 既有沙箱跳过。
+
+---
+
+## P7 · Sprint B（v0.18.0）：org ↔ runtime 接线
+
+- 新增 packages/forge-runtime/orgWiring.js（normalizeOrgWiring / initOrgWiringState / hasPendingOrgGate / classifyHumanDecision）；详见 docs/P7-org-wiring.md。
+- 开关：start(ir,{ orgWiring?: boolean | {enabled?,autoPhase?,autoApprovals?,autoRollback?,councilTally?} })，默认关闭保持 P3c/P3d 旧语义；全开 state.org 追加 phaseHistory/approvals/approval/approvalSeq/tallies/tally/tallySeq/rollbacks/rollbackSeq。
+- B1：syncOrg 自动推进 currentPhase（role-progress / phase-complete，发 org/phase-advanced）；当前阶段完成且 approvalPoints 命中 → 自动合成 human_gate（eventId org-approval:<runId>:<seq>，org/approval-requested）；resumeGate 批准自动继续，拒绝（approved:false / decision reject 等）自动 requestRework。
+- B1 council：runtime.tallyCouncil(runId,input)（同例导出）；平票自动合成 org-tally:<runId>:<seq> 闸门（org/tally），resumeGate 裁决记录 winner/发 org/tally-resolved，data.action/decision=rework 触发返工；非平票直接 resolved；错误 ORG_WIRING_DISABLED / ORG_COUNCIL_REQUIRED / ORG_TALLY_INVALID。
+- B2：启用 autoRollback 时 requestRework 上限内自动回滚到最新 checkpoint（无 checkpoint 回初始快照），恢复 nodes/loops/iteration、保留 usage/预算/审计、currentPhase 回 rework.backTo、清等待中 approval/tally waiter，发 org/rollback，返回 rollback 信息；有 running 节点时跳过回滚（RUN_BUSY）。
+- drive/step：approval/tally 等待期间不再启动后续节点且不判完成；escalation 保持旧行为；所有新事件进 run.events，replay/checkpoint 带 org 审计；不改 IR/契约哈希。
+- 测试 test/p7.org-wiring.test.js 4 项全过（editor-review 签署→批准→完成；拒绝→自动返工→回滚→重跑→再签→完成；council 平票→闸门→人工裁决→完成 + 非平票 + 错误路径；normalize/classify + phased 阶段自动推进 + 默认关闭）；全套 339 项：338 通过 + 1 既有沙箱跳过。

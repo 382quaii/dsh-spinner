@@ -11,6 +11,8 @@ import { planWiring } from "./autoWire.js";
 import { evaluateOutputMapping } from "./mapping.js";
 import { validateOrg } from "../core-contracts/validate-org.js";
 import { createOrgState, orgRoleForNode } from "../forge-org/state.js";
+import { tallyCouncilVotes } from "../forge-org/council.js";
+import { normalizeOrgWiring, initOrgWiringState, hasPendingOrgGate, classifyHumanDecision } from "./orgWiring.js";
 import { normalizeContractTestsOptions, runContractTests, collectContractTests } from "./contractTests.js";
 import { normalizeTokenDeviationOptions, resolveTokenEstimates, buildTokenDeviationReport } from "./tokenDeviation.js";
 
@@ -93,6 +95,7 @@ export function createRuntime(defaults = {}) {
       now: o.now,
       contractTests: normalizeContractTestsOptions(o.contractTests),
       tokenDeviation: normalizeTokenDeviationOptions(o.tokenDeviation)
+      ,orgWiring: normalizeOrgWiring(o.orgWiring)
     };
   }
 
@@ -789,6 +792,9 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
         while (true) {
           if (run.state.status !== "running") break;
           if (!checkWallBudget(run)) break;
+          if (run.orgWiring?.enabled) syncOrg(run);
+          // 审批 / 平票裁决是「流程闸门」：等待期间不再启动后续节点；escalation 只阻断完成（图可继续跑完）。
+          if (run.state.org?.approval?.status === "waiting" || run.state.org?.tally?.status === "waiting") break;
           const plan = next(run.state, run.ir);
           if (plan.loopActions.length > 0) {
             for (const action of plan.loopActions) {
@@ -809,7 +815,7 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
             continue;
           }
           if (plan.waiting.length > 0) break; // 等待 human_gate 的 resumeGate
-          if (run.state.org?.escalation?.status === "waiting") break; // 返工超限升级的人工裁决等待中
+          if (hasPendingOrgGate(run.state)) break; // escalation / approval / council tally 等人工裁决等待中
           if (run.state.status !== "running") break;
           if (plan.ready.length > 0) break; // 安全兜底：容量不可用但也没有 running（不应发生）
           if (plan.complete) {
@@ -850,6 +856,8 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
     const budget = resolveBudget(ir, { budget: o.budget, lease: o.lease });
     const state = createInitialState(ir, { runId, budget, startedAt });
     if (ir.org && typeof ir.org === "object") state.org = createOrgState(ir.org);
+    const orgWiring = o.orgWiring;
+    if (state.org && orgWiring.enabled) initOrgWiringState(state.org);
     state.contractTests = initialContractTestsState(ir, o.contractTests);
     const tdOptions = o.tokenDeviation;
     const tdEstimates = tdOptions.enabled ? resolveTokenEstimates(ir, tdOptions) : { ok: false, error: { code: "TOKEN_DEVIATION_DISABLED", message: "tokenDeviation 已禁用" } };
@@ -893,7 +901,9 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
       contractTestsPromise: null,
       contractTestsAbort: null,
       tokenDeviationOptions: tdOptions,
-      tokenDeviationEstimates: tdEstimates
+      tokenDeviationEstimates: tdEstimates,
+      orgWiring,
+      initialState: orgWiring.enabled && state.org ? cloneState(state) : null
     };
     runs.set(runId, run);
     emit(run, { type: "run/started", manifestId: ir.manifest?.id ?? null, status: "running" });
@@ -973,6 +983,31 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
       }
       emit(run, { type: "org/escalation-resolved", eventId, nodeId: null, resolution: data === undefined ? {} : structuredClone(data) });
     }
+    if (waiter.orgApproval) {
+      const ap = run.state.org?.approval;
+      if (ap && ap.eventId === eventId) {
+        const verdict = classifyHumanDecision(data);
+        ap.status = verdict === "approved" ? "approved" : "rejected";
+        ap.resolution = data === undefined ? {} : structuredClone(data);
+        ap.resolvedAt = run.clock();
+        emit(run, { type: "org/approval-resolved", eventId, phase: ap.phase, approver: ap.approver, approved: verdict === "approved", resolution: structuredClone(ap.resolution) });
+        if (verdict === "rejected") requestRework(runId, { reason: `审批被拒绝（阶段 ${ap.phase}，审批人 ${ap.approver}）`, basis: `approval:${ap.phase}` });
+      }
+    }
+    if (waiter.orgTally) {
+      const t = run.state.org?.tally;
+      if (t && t.eventId === eventId) {
+        t.status = "resolved";
+        t.resolution = data === undefined ? {} : structuredClone(data);
+        t.resolvedAt = run.clock();
+        if (t.resolution?.decision !== undefined) {
+          t.winner = t.resolution.decision;
+          if (t.tally && typeof t.tally === "object") t.tally.winner = t.resolution.decision;
+        }
+        emit(run, { type: "org/tally-resolved", eventId, resolution: structuredClone(t.resolution), tie: true });
+        if (t.resolution?.action === "rework" || t.resolution?.decision === "rework") requestRework(runId, { reason: "议会平票人工裁决：要求返工", basis: `tally:${t.seq}` });
+      }
+    }
     emit(run, { type: "gate/resumed", nodeId: waiter.nodeId, eventId });
     waiter.resolve(data === undefined ? {} : structuredClone(data));
     if (run.state.status === "running" && run.autoRun) queueMicrotask(() => void drive(runId));
@@ -991,6 +1026,10 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
     const prevStatus = run.state.status;
     if (prevStatus === "paused") run.state.status = "running";
     try {
+      if (run.orgWiring?.enabled) {
+        syncOrg(run);
+        if (hasPendingOrgGate(run.state)) return cloneState(run.state);
+      }
       const plan = next(run.state, run.ir);
       const launchedIds = [];
       if (plan.loopActions.length > 0) {
@@ -1008,9 +1047,10 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
         failRun(run, "NO_PROGRESS", "没有可激活的节点、没有运行中的节点、也没有等待中的 human_gate");
       }
       if (run.state.status === "running") {
+        if (run.orgWiring?.enabled) syncOrg(run);
         const after = next(run.state, run.ir);
         if (after.loopActions.length === 0 && after.ready.length === 0 && after.running.length === 0 && after.waiting.length === 0) {
-          if (run.state.org?.escalation?.status === "waiting") {
+          if (hasPendingOrgGate(run.state)) {
             // 等待人工裁决（resumeGate），不判完成也不判无进展
           } else if (after.complete) settleRun(run, "completed");
           else failRun(run, "NO_PROGRESS", "没有可激活的节点、没有运行中的节点、也没有等待中的 human_gate");
@@ -1060,6 +1100,176 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
     return [...runs.keys()].sort();
   }
 
+  // ---- org ↔ runtime 接线（P7 · B）：阶段自动推进 / approvalPoints 自动 human_gate / council 平票自动 human_gate / 返工自动回滚 ----
+  function orgPhaseNodes(run, phase) {
+    const owners = Array.isArray(phase?.ownerRoles) ? phase.ownerRoles : [];
+    return [...run.nodeMap.values()].filter((node) => owners.includes(orgRoleForNode(run.state, node)));
+  }
+
+  function orgApprovalPoint(run, phaseName) {
+    const def = run.state.org?.definition ?? {};
+    const aps = Array.isArray(def.approvalPoints) ? def.approvalPoints : [];
+    return aps.find((ap) => ap && ap.phase === phaseName) ?? null;
+  }
+
+  function createOrgApprovalGate(run, phase, ap) {
+    const org = run.state.org;
+    org.approvalSeq += 1;
+    const eventId = `org-approval:${run.runId}:${org.approvalSeq}`;
+    const approval = {
+      seq: org.approvalSeq, status: "waiting", eventId, phase: phase.name, approver: ap.approver,
+      question: `阶段「${phase.name}」的审批点：需要角色 ${ap.approver} 签署批准；批准后继续，拒绝则自动进入返工`,
+      requestedAt: run.clock(), resolution: null, resolvedAt: null
+    };
+    org.approval = approval;
+    org.approvals.push(approval);
+    const current = approval;
+    run.gateWaiters.set(eventId, {
+      eventId, nodeId: null, orgApproval: true, resolve: () => {},
+      reject: (err) => { if (current.status === "waiting") { current.status = "cancelled"; current.resolution = { cancelled: true, reason: String(err?.message ?? err) }; } }
+    });
+    emit(run, { type: "org/approval-requested", eventId, phase: phase.name, approver: ap.approver, question: approval.question, seq: approval.seq });
+    return approval;
+  }
+
+  /** 幂等：推进已完成的阶段；对已完成的阶段检查 approvalPoints，必要时创建 Synthetic human_gate 并停住。 */
+  function syncOrg(run) {
+    const org = run.state.org;
+    if (!run.orgWiring?.enabled || !org) return false;
+    initOrgWiringState(org);
+    let changed = false;
+    const phases = Array.isArray(org.definition?.phases) ? org.definition.phases : [];
+    let guard = 0;
+    while (phases.length > 0 && guard++ < phases.length + 2) {
+      let curIdx = phases.findIndex((p) => p && p.name === org.currentPhase);
+      if (curIdx < 0) break;
+      // 角色进展：某个更后阶段的角色节点已完成 → 当前阶段推进到那个阶段（允许跨过未齐的阶段，阶段是报告/审批视角而非调度门）。
+      let progressedIdx = curIdx;
+      for (const node of run.nodeMap.values()) {
+        if (run.state.nodes[node.id]?.state !== "completed") continue;
+        const role = orgRoleForNode(run.state, node);
+        for (let i = phases.length - 1; i > progressedIdx; i -= 1) {
+          if (Array.isArray(phases[i]?.ownerRoles) && phases[i].ownerRoles.includes(role)) { progressedIdx = i; break; }
+        }
+      }
+      if (progressedIdx > curIdx) {
+        const from = org.currentPhase;
+        org.currentPhase = phases[progressedIdx].name;
+        org.phaseHistory.push({ seq: org.phaseHistory.length + 1, from, to: org.currentPhase, at: run.clock(), reason: "role-progress" });
+        emit(run, { type: "org/phase-advanced", from, to: org.currentPhase, seq: org.phaseHistory.length, reason: "role-progress" });
+        curIdx = progressedIdx;
+        changed = true;
+      }
+      const cur = phases[curIdx];
+      const owned = orgPhaseNodes(run, cur);
+      const done = owned.length === 0 || owned.every((n) => ["completed", "skipped"].includes(run.state.nodes[n.id]?.state));
+      if (!done) break;
+      if (run.orgWiring.autoApprovals) {
+        const ap = orgApprovalPoint(run, cur.name);
+        if (ap) {
+          const prior = org.approval;
+          if (prior && prior.phase === cur.name && prior.status === "approved") { /* 已经批准，继续 */ }
+          else if (prior && prior.phase === cur.name && prior.status === "waiting") break;
+          else if (org.escalation?.status === "waiting" || org.tally?.status === "waiting") break;
+          else { createOrgApprovalGate(run, cur, ap); changed = true; break; }
+        }
+      }
+      if (run.orgWiring.autoPhase && curIdx < phases.length - 1) {
+        const to = phases[curIdx + 1].name;
+        org.phaseHistory.push({ seq: org.phaseHistory.length + 1, from: cur.name, to, at: run.clock(), reason: "phase-complete" });
+        org.currentPhase = to;
+        changed = true;
+        emit(run, { type: "org/phase-advanced", from: cur.name, to, seq: org.phaseHistory.length });
+        continue;
+      }
+      break;
+    }
+    return changed;
+  }
+
+  function rollbackForRework(run, record) {
+    const org = run.state.org;
+    if (!org || !run.orgWiring?.enabled || !run.orgWiring.autoRollback) return null;
+    if (run.running.size > 0) return { skipped: true, reason: "RUN_BUSY", message: "仍有节点在运行，未执行自动回滚" };
+    const cp = run.checkpoints.length > 0 ? run.checkpoints[run.checkpoints.length - 1] : null;
+    const snapshot = cp ? cp.state : run.initialState;
+    if (!snapshot) return null;
+    // 恢复图进度到检查点（或初始快照），但保留预算/用量与 org 审计/返工计数。
+    run.state.nodes = structuredClone(snapshot.nodes);
+    run.state.loops = structuredClone(snapshot.loops ?? {});
+    run.state.iteration = snapshot.iteration ?? 0;
+    if (org.approval?.status === "waiting") run.gateWaiters.delete(org.approval.eventId);
+    if (org.tally?.status === "waiting") run.gateWaiters.delete(org.tally.eventId);
+    org.approval = null;
+    org.tally = null;
+    const phases = Array.isArray(org.definition?.phases) ? org.definition.phases : [];
+    const back = org.rework.backTo;
+    let target = phases.some((p) => p.name === back) ? back : null;
+    if (!target && typeof back === "string") {
+      const byRole = phases.find((p) => Array.isArray(p.ownerRoles) && p.ownerRoles.includes(back));
+      if (byRole) target = byRole.name;
+    }
+    const fromPhase = org.currentPhase;
+    if (target) org.currentPhase = target;
+    org.rollbackSeq += 1;
+    const info = {
+      seq: org.rollbackSeq, at: run.clock(), reason: record.reason, basis: record.basis ?? null,
+      fromCheckpoint: cp ? cp.seq : null, source: cp ? "checkpoint" : "initial",
+      fromPhase, toPhase: org.currentPhase, nodeId: record.nodeId ?? null
+    };
+    org.rollbacks.push(info);
+    emit(run, { type: "org/rollback", ...info });
+    return info;
+  }
+
+  function tallyCouncil(runId, input = {}) {
+    const run = getRun(runId);
+    if (isTerminal(run.state.status)) return { ok: false, error: { code: "RUN_TERMINAL", message: "run 已结束，不能计票" } };
+    const org = run.state.org;
+    if (!org) return { ok: false, error: { code: "ORG_NOT_PRESENT", message: "该 run 的 IR 没有 org 层" } };
+    if (!run.orgWiring?.enabled || !run.orgWiring.councilTally) return { ok: false, error: { code: "ORG_WIRING_DISABLED", message: "未启用 orgWiring（councilTally）；start 时传 orgWiring:true" } };
+    if (org.pattern !== "council") return { ok: false, error: { code: "ORG_COUNCIL_REQUIRED", message: "只有 council 模式的 org 可以计票" } };
+    if (org.tally && org.tally.status === "waiting") {
+      return { ok: true, tie: true, escalatedToHumanGate: true, action: "escalated", alreadyWaiting: true, eventId: org.tally.eventId, tally: org.tally.tally };
+    }
+    let tally;
+    try {
+      tally = tallyCouncilVotes(input);
+    } catch (e) {
+      return { ok: false, error: { code: "ORG_TALLY_INVALID", message: String(e?.message ?? e) } };
+    }
+    if (!tally || tally.ok === false) {
+      return { ok: false, error: { code: "ORG_TALLY_INVALID", message: String(tally?.error?.message ?? " council 计票失败"), details: tally?.error ?? null } };
+    }
+    initOrgWiringState(org);
+    org.tallySeq += 1;
+    const seq = org.tallySeq;
+    const at = run.clock();
+    if (tally.tie || tally.escalatedToHumanGate) {
+      const eventId = `org-tally:${run.runId}:${seq}`;
+      const record = {
+        seq, status: "waiting", eventId, mode: tally.mode ?? input.mode ?? null, tie: true,
+        tiedOptions: [...(tally.tiedOptions ?? [])],
+        question: `议会投票平票（${(tally.tiedOptions ?? []).join(" / ")}）：请人工裁决（data.decision=获胜选项，或 data.action=rework）`,
+        tally: structuredClone(tally), requestedAt: at, resolution: null, resolvedAt: null
+      };
+      org.tally = record;
+      org.tallies.push(record);
+      const current = record;
+      run.gateWaiters.set(eventId, {
+        eventId, nodeId: null, orgTally: true, resolve: () => {},
+        reject: (err) => { if (current.status === "waiting") { current.status = "cancelled"; current.resolution = { cancelled: true, reason: String(err?.message ?? err) }; } }
+      });
+      emit(run, { type: "org/tally", eventId, tie: true, escalatedToHumanGate: true, tiedOptions: [...record.tiedOptions], mode: record.mode, seq });
+      return { ok: true, tie: true, escalatedToHumanGate: true, action: "escalated", eventId, tally: structuredClone(tally) };
+    }
+    const record = { seq, status: "resolved", eventId: null, mode: tally.mode ?? input.mode ?? null, tie: false, winner: tally.winner, tally: structuredClone(tally), requestedAt: at, resolvedAt: at, resolution: { winner: tally.winner } };
+    org.tally = record;
+    org.tallies.push(record);
+    emit(run, { type: "org/tally", eventId: null, tie: false, escalatedToHumanGate: false, winner: tally.winner, mode: record.mode, seq });
+    return { ok: true, tie: false, escalatedToHumanGate: false, action: "resolved", winner: tally.winner, tally: structuredClone(tally) };
+  }
+
   // ---- org 层（P3c）：返工上限 → human_gate 升级；运行时干预（审计 + 可重放，不改 IR）----
 
   function requestRework(runId, { reason, basis, nodeId } = {}) {
@@ -1079,7 +1289,8 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
     if (rework.count <= rework.maxTimes) {
       const remaining = rework.maxTimes - rework.count;
       emit(run, { type: "org/rework", ...record, remaining, maxTimes: rework.maxTimes, backTo: rework.backTo });
-      return { ok: true, action: "rework", count: rework.count, remaining, maxTimes: rework.maxTimes, backTo: rework.backTo, rework: structuredClone(rework) };
+      const rollback = rollbackForRework(run, record);
+      return { ok: true, action: "rework", count: rework.count, remaining, maxTimes: rework.maxTimes, backTo: rework.backTo, rework: structuredClone(rework), ...(rollback ? { rollback } : {}) };
     }
     // 超过上限（默认 maxTimes=2）：自动升级到人工裁决（与 human_gate 共用 resumeGate 的 eventId + data）
     if (org.escalation && org.escalation.status === "waiting") {
@@ -1174,6 +1385,8 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
       else if (!newPhases.some((p) => p.name === org.currentPhase)) org.currentPhase = newPhases[0].name;
       org.rework.maxTimes = Number.isInteger(newOrg.rework?.maxTimes) ? newOrg.rework.maxTimes : 2;
       org.rework.backTo = newOrg.rework?.backTo ?? null;
+      org.approval = null;
+      org.tally = null;
       for (const [nid, rid] of Object.entries(org.roleOverrides)) {
         if (!newOrg.roles.some((r) => r.id === rid)) delete org.roleOverrides[nid];
       }
@@ -1187,5 +1400,5 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
     return intervene(runId, { type: "switch-org", org: newOrg });
   }
 
-  return { start, pause, resume, stop, step, state, checkpoint, resumeGate, replay, listRuns, getRunSnapshot, requestRework, intervene, switchOrg };
+  return { start, pause, resume, stop, step, state, checkpoint, resumeGate, replay, listRuns, getRunSnapshot, requestRework, intervene, switchOrg, tallyCouncil };
 }

@@ -1,6 +1,6 @@
 {
   "name": "dsh-spinner",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "dsh-spinner：IR 契约层与静态校验 + 单规则治理器 + 契约哈希 / 八方言编译器与自定义方言加载 / 投影 / 启动模板 + DSH Host 薄封装 + forge-runtime（调度器 / runState / auto-wire / subagent、human_gate、tool、http 适配器 / 单环 / join outputMapping）+ P3c/P3d org 层（五模式、council-v1 权重与计票、裁判独立、返工升级、干预审计）+ P4 设置页 UI（概览 / 工作台预览 / 偏好 / 方言 / 模板 / 组织模式）+ P5a 只读可视化画布 v2 + P5c 连线编辑/手动转折点（会话顶部「画布」标签 · 单轴 IDE 式分层不折行 · 四向引脚 · 矢量形状 · 彩色语义导线 · 正交避障布线 · 缩略图/图例筛选 · 检查面板 · 布局持久化；网格积木形状与吸附暂缓）",
   "repository": {
     "type": "git",
