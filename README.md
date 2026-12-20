@@ -1055,3 +1055,15 @@ s.retryCount 本轮重试次数；不重试外部取消/预算耗尽/onError=def
 - 用户指出：AI 一般不会直接抛错，给别的任务也会将就做完；重试主要是给程序节点的传输/瞬时失败用的。
 - runtime：新增 isAiBackedNode(node, adapter)（adapter name 为 subagent/llm/ai，或 node.impl 为 subagent/llm，或 kind 为 llm/subagent）；`bounds.retries` 默认只对程序节点（tool / http / 自定义非 AI 适配器）生效；AI 节点默认不自动重试（普通失败与 TIMEOUT 都不重试）。确需对 AI 做传输层重试时显式写 `bounds.retryAi: true` 或 `node.retryPolicy: "always"`。AI 的质量问题走 org 评审 / 返工 / human_gate，不靠重试。
 - 测试：新增 retry 策略用例（subagent 抛错只尝试 1 次、无 node/retry 事件；impl=tool 的程序节点 3 次尝试成功）；原重试用例显式加 retryAi:true；全套 307 项：306 通过 + 1 项既有沙箱跳过 + 0 失败。
+
+---
+
+## P7 · A1（v0.15.0）：contractTests 真实重跑
+
+- 新增 `packages/forge-runtime/contractTests.js`（导出 `runContractTests / collectContractTests / normalizeContractTestsOptions / normalizeContractTestOutcome / CONTRACT_TESTS_POLICIES / CONTRACT_TEST_ERROR_CODES / DEFAULT_CONTRACT_TEST_TIMEOUT_MS`），从 `packages/forge-runtime/index.js` 再导出。
+- `runContractTests(ir, {runner?, timeoutMs?, policy?, signal?, clock?, templateId?, context?, onResult?, evaluate?})`：默认内置离线断言求值器；可注入函数 / `{name,run}` / `{name,execute}` runner；每项独立计时/超时（`test.timeoutMs` 可覆盖）；返回逐项 `{index,id,assertionType,status,ok,reason,durationMs,error?,evidence?,output?}`、汇总计数与 `gate {ok, policy, applicable, blocking, failedIds, failedCount}`。
+- Runtime：`start(ir, {contractTests?})` 默认在首个节点前执行声明的 contractTests（每个 run 一次；`autoRun:false` 时首次 `step()` 先跑测试）。`state.contractTests.status`: `pending → running → passed|failed|cancelled`；无声明 `not-declared`，显式关闭 `disabled`（均不阻断、不偷偷当通过）。事件：`contractTests/started`、逐项 `contractTests/result`、`contractTests/finished`（进入 `getRunSnapshot().events` 审计，位于节点事件之前）。
+- 政策（D2）：默认 `policy:"record"`——失败记录 + `state.contractTests.gate`（`ok:false`, `blocking:false`, `failedIds`），run 继续；`policy:"fail"`——有声明且未全通过时不启动任何业务节点，`failRun` 置 `status:"failed"`、`error.code:"CONTRACT_TESTS_FAILED"`、`error.details={failedIds,failedCount,policy}`。skipped 不算通过。`stop()` 会 abort 进行中的测试并记 cancelled，不误触发失败。
+- 错误码：`CONTRACT_TEST_TIMEOUT` / `CONTRACT_TEST_ERROR` / `CONTRACT_TEST_BAD_RESULT` / `CONTRACT_TEST_ABORTED`；配置非法（policy/timeoutMs/runner）在 start 处抛 TypeError。
+- 测试：新增 `test/p7.contract-tests.test.js` 10 项（内置 runner 三模板、归一化/计数、注入 runner 三形式与 ctx、超时、取消、选项校验、runtime record/fail、无声明/disabled/autoRun:false+step+注入 runner、stop 取消）。全套 **317 项：316 通过 + 1 项既有沙箱用例跳过 + 0 失败**。详细：`docs/P7-contract-tests.md`。
+- 未做：真实模型/命令 runner 本体（由调用方注入）；失败自动触发返工/回滚（Sprint B）。

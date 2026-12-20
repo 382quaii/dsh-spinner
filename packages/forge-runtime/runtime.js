@@ -11,6 +11,7 @@ import { planWiring } from "./autoWire.js";
 import { evaluateOutputMapping } from "./mapping.js";
 import { validateOrg } from "../core-contracts/validate-org.js";
 import { createOrgState, orgRoleForNode } from "../forge-org/state.js";
+import { normalizeContractTestsOptions, runContractTests, collectContractTests } from "./contractTests.js";
 
 let SEQ = 0;
 
@@ -88,7 +89,8 @@ export function createRuntime(defaults = {}) {
       autoRun: o.autoRun !== false,
       requireWired: o.requireWired !== false,
       input: o.input && typeof o.input === "object" ? structuredClone(o.input) : {},
-      now: o.now
+      now: o.now,
+      contractTests: normalizeContractTestsOptions(o.contractTests)
     };
   }
 
@@ -650,6 +652,96 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
     return true;
   }
 
+  // ---- contractTests 真实重跑（P7 · A1）：模板声明的契约测试在 run 启动前（首个节点前）执行一次 ----
+  function initialContractTestsState(ir, opts) {
+    const declared = collectContractTests(ir).length;
+    const status = !opts.enabled ? "disabled" : declared === 0 ? "not-declared" : "pending";
+    return {
+      status,
+      templateId: ir?.manifest?.id ?? null,
+      mode: opts.runner ? "injected" : "builtin",
+      runnerName: opts.runnerName,
+      policy: opts.policy,
+      total: declared,
+      passed: 0,
+      failed: 0,
+      errored: 0,
+      timedOut: 0,
+      skipped: 0,
+      cancelled: 0,
+      ok: false,
+      startedAt: null,
+      finishedAt: null,
+      durationMs: 0,
+      results: [],
+      gate: { applicable: opts.enabled && declared > 0, ok: false, blocking: false, policy: opts.policy, failedIds: [], failedCount: 0 },
+      error: null
+    };
+  }
+
+  /**
+   * 执行 contractTests（每个 run 只执行一次；幂等）。返回 false 表示 run 已终结/被政策阻断，驱动循环不得再启动节点。
+   * policy="record"（默认）：失败只记录结果 + gate 可读；不偷偷当通过。policy="fail"：任何非 pass 即 failRun(CONTRACT_TESTS_FAILED)。
+   */
+  function ensureContractTests(run) {
+    if (run.contractTestsPromise) return run.contractTestsPromise;
+    const s = run.state.contractTests;
+    if (!s || s.status !== "pending") return Promise.resolve(true);
+    const opts = run.contractTestsOptions;
+    run.contractTestsPromise = (async () => {
+      s.status = "running";
+      s.startedAt = run.clock();
+      const ac = typeof AbortController === "function" ? new AbortController() : null;
+      run.contractTestsAbort = ac;
+      emit(run, { type: "contractTests/started", templateId: s.templateId, total: s.total, mode: s.mode, runnerName: s.runnerName, policy: s.policy });
+      let report;
+      try {
+        report = await runContractTests(run.ir, {
+          runner: opts.runner ?? undefined,
+          runnerName: opts.runnerName,
+          timeoutMs: opts.timeoutMs,
+          policy: opts.policy,
+          signal: ac ? ac.signal : undefined,
+          clock: run.clock,
+          templateId: s.templateId,
+          onResult: (r) => emit(run, {
+            type: "contractTests/result",
+            id: r.id,
+            status: r.status,
+            ok: r.ok,
+            reason: r.reason ?? null,
+            durationMs: r.durationMs,
+            assertionType: r.assertionType ?? null,
+            ...(r.error ? { error: r.error } : {})
+          })
+        });
+      } catch (e) {
+        report = {
+          ok: false, status: "failed", mode: opts.runner ? "injected" : "builtin", runnerName: opts.runnerName, policy: opts.policy, templateId: s.templateId,
+          total: s.total, passed: 0, failed: 0, errored: s.total, timedOut: 0, skipped: 0, cancelled: 0,
+          startedAt: s.startedAt, finishedAt: run.clock(), durationMs: Math.max(0, run.clock() - s.startedAt), results: [],
+          gate: { ok: false, policy: opts.policy, applicable: true, blocking: opts.policy === "fail", failedIds: [], failedCount: 0 },
+          error: { code: "CONTRACT_TESTS_ERROR", message: String(e?.message ?? e) }
+        };
+      }
+      run.contractTestsAbort = null;
+      Object.assign(s, {
+        status: report.status, mode: report.mode, runnerName: report.runnerName, policy: report.policy, ok: report.ok, total: report.total,
+        passed: report.passed, failed: report.failed, errored: report.errored, timedOut: report.timedOut, skipped: report.skipped, cancelled: report.cancelled,
+        startedAt: report.startedAt, finishedAt: report.finishedAt, durationMs: report.durationMs, results: report.results, gate: report.gate, error: report.error ?? null
+      });
+      emit(run, { type: "contractTests/finished", ok: s.ok, status: s.status, total: s.total, passed: s.passed, failed: s.failed, errored: s.errored, timedOut: s.timedOut, skipped: s.skipped, cancelled: s.cancelled, policy: s.policy, durationMs: s.durationMs, gate: s.gate });
+      if (isTerminal(run.state.status)) return false;
+      if (!s.ok && s.gate.blocking) {
+        const ids = s.gate.failedIds || [];
+        failRun(run, "CONTRACT_TESTS_FAILED", `契约测试未通过（${s.passed}/${s.total}）：${ids.slice(0, 6).join("、")}${ids.length > 6 ? "…" : ""}`, { failedIds: ids, failedCount: ids.length, policy: s.policy });
+        return false;
+      }
+      return true;
+    })();
+    return run.contractTestsPromise;
+  }
+
   // ---- main loop ----
   async function drive(runId) {
     const run = getRun(runId);
@@ -657,6 +749,10 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
     run.driving = true;
     run.drivePromise = (async () => {
       try {
+        if (run.state.contractTests?.status === "pending") {
+          const proceed = await ensureContractTests(run);
+          if (!proceed) return;
+        }
         while (true) {
           if (run.state.status !== "running") break;
           if (!checkWallBudget(run)) break;
@@ -721,6 +817,7 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
     const budget = resolveBudget(ir, { budget: o.budget, lease: o.lease });
     const state = createInitialState(ir, { runId, budget, startedAt });
     if (ir.org && typeof ir.org === "object") state.org = createOrgState(ir.org);
+    state.contractTests = initialContractTestsState(ir, o.contractTests);
     const loopInfo = buildLoopInfo(ir);
     const loopDefs = new Map();
     for (const info of loopInfo.values()) loopDefs.set(info.id, info.def);
@@ -755,7 +852,10 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
       checkpoints: [],
       events: [],
       driving: false,
-      drivePromise: null
+      drivePromise: null,
+      contractTestsOptions: o.contractTests,
+      contractTestsPromise: null,
+      contractTestsAbort: null
     };
     runs.set(runId, run);
     emit(run, { type: "run/started", manifestId: ir.manifest?.id ?? null, status: "running" });
@@ -796,6 +896,11 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
   function stop(runId, { reason = "user-stop" } = {}) {
     const run = getRun(runId);
     if (isTerminal(run.state.status)) return cloneState(run.state);
+    try {
+      if (run.contractTestsAbort) run.contractTestsAbort.abort("stopped");
+    } catch {
+      // ignore abort errors
+    }
     cancelRunning(run, "stopped");
     for (const ns of Object.values(run.state.nodes)) {
       if (ns.state === "idle") ns.state = "skipped";
@@ -841,6 +946,10 @@ function launchAdapterNode(run, node, adapter, isRetry = false) {
     if (isTerminal(run.state.status)) return cloneState(run.state);
     if (run.driving) throw new RuntimeError("RUN_DRIVING", "run 正在自动推进，不能调用 step");
     if (run.running.size > 0) throw new RuntimeError("RUN_BUSY", "还有节点在运行，不能调用 step");
+    if (run.state.contractTests?.status === "pending") {
+      const proceed = await ensureContractTests(run);
+      if (!proceed || isTerminal(run.state.status)) return cloneState(run.state);
+    }
     const prevStatus = run.state.status;
     if (prevStatus === "paused") run.state.status = "running";
     try {

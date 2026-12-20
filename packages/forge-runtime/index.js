@@ -20,6 +20,15 @@ export {
 } from "./adapters.js";
 export { planWiring, autoWire } from "./autoWire.js";
 export { evaluateOutputMapping, evaluateExpression, stableKey, MappingError } from "./mapping.js";
+export {
+  runContractTests,
+  collectContractTests,
+  normalizeContractTestsOptions,
+  normalizeContractTestOutcome,
+  CONTRACT_TESTS_POLICIES,
+  DEFAULT_CONTRACT_TEST_TIMEOUT_MS,
+  CONTRACT_TEST_ERROR_CODES
+} from "./contractTests.js";
 
 import { createRuntime } from "./runtime.js";
 
