@@ -123,6 +123,14 @@ export function createSubagentAdapter({ run, cancel, name = "subagent", sessions
       if (sessions) {
         const key = resolveWorkerSessionKey(node, ctx, sessionKey);
         if (key) {
+          if (typeof sessions.acquire === "function") {
+            // A3：持久化 + 同 key FIFO 排队的 Worker 管理器：整次 run 在独占租约里执行。
+            return await sessions.acquire(key, node, ctx, async (session) => {
+              const leasedCtx = { ...ctx, workerKey: key, workerSession: session };
+              const result = await run(node, input, leasedCtx);
+              return result === undefined ? {} : result;
+            });
+          }
           execCtx = { ...ctx, workerKey: key, workerSession: sessions.get(key, node, ctx) };
         }
       }

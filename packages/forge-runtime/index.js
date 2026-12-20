@@ -37,6 +37,11 @@ export {
   TOKEN_DEVIATION_TARGET,
   TOKEN_DEVIATION_INFO
 } from "./tokenDeviation.js";
+export {
+  WORKER_SESSION_STORE_VERSION,
+  workerSessionsFile,
+  createWorkerSessionManager
+} from "./workerSessions.js";
 
 import { createRuntime } from "./runtime.js";
 

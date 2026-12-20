@@ -1076,3 +1076,13 @@ s.retryCount 本轮重试次数；不重试外部取消/预算耗尽/onError=def
 - 估算：默认用编译器节点级 prompt token 估算（compile(ir, dialect).nodes[].tokenEstimate；默认 deepseek），可 tokenDeviation.estimates/ total 显式覆盖。实际：适配器 ctx.consume({tokens,promptTokens?,completionTokens?,calls?,cost?})，runtime 在 state.usage.nodes[nodeId] 聚合；偏差优先 promptTokens，否则退回 tokens（basis total/mixed）；withinTarget = absDeviation <= 0.2（含边界）；无可比用量 no-usage、未声明可编译 unavailable、禁用 disabled。
 - start(ir,{tokenDeviation?}) 初始写入 state.tokenDeviation；每次 consume 重算；随 state(id)/getRunSnapshot 可读；不改调度/预算/事件；aggregateTokenDeviation 可按模板/方言/节点跨 run 聚合，只计 measured。
 - 测试 test/p7.token-deviation.test.js 9 项（全部假 usage，无真实模型调用）；全套 326 项：325 通过 + 1 既有沙箱跳过。
+
+---
+
+## P7 · A3（v0.17.0）：Worker 会话跨 run 持久化 + 同 key FIFO 并发排队
+
+- 新增 packages/forge-runtime/workerSessions.js（createWorkerSessionManager / workerSessionsFile / WORKER_SESSION_STORE_VERSION=1），经 forge-runtime/index.js 导出；详见 docs/P7-worker-sessions.md。
+- 同 key acquire 严格 FIFO 串行（不同 key 并行不阻塞）；ctx.signal 可在排队中取消（WORKER_QUEUE_ABORTED）；close 拒绝排队（WORKER_POOL_CLOSED）；fn 抛错原样拒绝且已变动的会话仍持久化。
+- 持久化：file 指定 JSON（推荐 workerSessionsFile() = <DSH_HOME|~/.dsh>/storages/dsh-spinner/worker-sessions.json）；默认 create {key,turns,meta}、默认 serialize JSON 往返、默认 restore 浅克隆+key；支持自定义 serialize/restore；原子写（tmp+rename）；损坏文件 onError(load) 回退空库；恢复/序列化失败 onError 且不挂节点。
+- createSubagentAdapter：若 sessions.acquire 存在则整次 run 在租约内执行并注入 ctx.workerKey/ctx.workerSession（跨 run 延续）；旧的 createWorkerSessionPool（无 acquire）行为不变。
+- 测试 test/p7.worker-sessions.test.js 9 项全过（持久化跨 manager、FIFO/不同 key 并行、排队取消、失败仍持久化、自定义序列化/损坏回退、选项/close、适配器跨 run、并发 run 排队）；全套 335 项：334 通过 + 1 既有沙箱跳过。
