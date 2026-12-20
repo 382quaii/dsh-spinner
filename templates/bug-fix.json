@@ -1,0 +1,516 @@
+{
+  "formatVersion": 1,
+  "manifest": {
+    "id": "tpl.bug-fix",
+    "name": "缺陷修复",
+    "version": "0.1.0",
+    "layer": "coarse",
+    "description": "复现缺陷 → 定位根因 → 在隔离 worktree 内最小修复 → 补回归测试 → 验证 → 输出修复说明；无法复现或验证失败时只输出证据与原因。",
+    "tags": [
+      "starter",
+      "bugfix",
+      "worktree"
+    ]
+  },
+  "contract": {
+    "inputs": [
+      {
+        "name": "request",
+        "label": "任务请求",
+        "type": "string",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    ],
+    "outputs": [
+      {
+        "name": "deliverable",
+        "label": "交付结果",
+        "type": "string",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    ],
+    "acceptance": [
+      "缺陷能被稳定复现并记录复现步骤",
+      "修复只改与根因相关的代码且带回归测试",
+      "验证节点基于测试输出确认修复生效"
+    ],
+    "weaknesses": [
+      "不包含线上热修与发布回滚",
+      "跨服务缺陷需要人工补充环境信息"
+    ],
+    "forbid": [
+      "不得删除或跳过已有测试",
+      "不得在默认工作区直接改动实现",
+      "未能复现时不得声称已修复"
+    ],
+    "budget": {
+      "tokens": 80000,
+      "wallMs": 1800000,
+      "cost": 0
+    },
+    "failure": {
+      "on": [
+        "无法复现",
+        "回归测试失败",
+        "验证不通过"
+      ],
+      "fallback": "输出已收集的证据、失败原因与下一步建议，不提交修复"
+    },
+    "contractTests": [
+      {
+        "id": "bugfix-patch-worktree",
+        "description": "修复节点在 worktree 隔离内执行",
+        "assert": {
+          "type": "node-field",
+          "node": "patch",
+          "path": "isolation",
+          "equals": "worktree"
+        }
+      },
+      {
+        "id": "bugfix-verify-reaches-report",
+        "description": "验证通过路径可到达输出",
+        "assert": {
+          "type": "path-exists",
+          "from": "verify",
+          "to": "report"
+        }
+      },
+      {
+        "id": "bugfix-start-patch",
+        "description": "请求端口一路接入修复节点",
+        "assert": {
+          "type": "edge-exists",
+          "from": {
+            "node": "start",
+            "port": "request"
+          },
+          "to": {
+            "node": "reproduce",
+            "port": "input"
+          }
+        }
+      }
+    ]
+  },
+  "graph": {
+    "mode": "dataflow",
+    "loopControllers": [],
+    "joins": [],
+    "state": []
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "label": "接收任务请求",
+      "kind": "atom",
+      "impl": "user_input",
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "outputMapping": {
+        "request": "request"
+      }
+    },
+    {
+      "id": "reproduce",
+      "label": "复现缺陷",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "根据缺陷报告写出最小复现步骤与观察到的错误现象。",
+        "context": "所属模板：缺陷修复。",
+        "constraints": [
+          "给出可重复执行的步骤",
+          "区分已观察事实与推测"
+        ],
+        "acceptance": [
+          "复现步骤完整且现象明确"
+        ],
+        "prohibitions": [
+          "不要直接修改实现"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "none",
+      "onError": "fail"
+    },
+    {
+      "id": "locate",
+      "label": "定位根因",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "基于复现步骤定位最可能的根因并给出定位证据。",
+        "context": "所属模板：缺陷修复。",
+        "constraints": [
+          "证据要指向具体文件或行为",
+          "列出备选假设及排除理由"
+        ],
+        "acceptance": [
+          "根因假设可被修复与回归测试验证"
+        ],
+        "prohibitions": [
+          "不要把猜测当结论"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "none",
+      "onError": "fail"
+    },
+    {
+      "id": "patch",
+      "label": "实施修复",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "在隔离 worktree 中实施最小修复，并记录改动摘要与补丁引用。",
+        "context": "所属模板：缺陷修复。",
+        "constraints": [
+          "只改与根因相关的代码",
+          "保持改动最小并可审阅"
+        ],
+        "acceptance": [
+          "改动摘要与补丁引用完整"
+        ],
+        "prohibitions": [
+          "不要顺手重构无关代码",
+          "不要删除已有测试"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "worktree",
+      "onError": "fail"
+    },
+    {
+      "id": "regression_test",
+      "label": "补齐回归测试",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "为已复现的缺陷补充会在修复前失败、修复后通过的回归测试。",
+        "context": "所属模板：缺陷修复。",
+        "constraints": [
+          "测试名说明缺陷场景",
+          "断言对应观察到的错误现象"
+        ],
+        "acceptance": [
+          "回归测试覆盖原始复现步骤"
+        ],
+        "prohibitions": [
+          "不要弱化原有断言"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "worktree",
+      "onError": "fail"
+    },
+    {
+      "id": "verify",
+      "label": "验证修复",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "核对修复后的测试输出并判断缺陷是否已解决。",
+        "context": "所属模板：缺陷修复。",
+        "constraints": [
+          "以实际测试输出为依据",
+          "失败时列出失败用例"
+        ],
+        "acceptance": [
+          "验证结论与测试输出一致"
+        ],
+        "prohibitions": [
+          "不要在没有测试输出时给出通过结论"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "none",
+      "onError": "fail"
+    },
+    {
+      "id": "report",
+      "label": "输出交付结果",
+      "kind": "atom",
+      "impl": "output",
+      "isOutput": true,
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-start-reproduce",
+      "from": {
+        "node": "start",
+        "port": "request"
+      },
+      "to": {
+        "node": "reproduce",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-reproduce-locate",
+      "from": {
+        "node": "reproduce",
+        "port": "output"
+      },
+      "to": {
+        "node": "locate",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-locate-patch",
+      "from": {
+        "node": "locate",
+        "port": "output"
+      },
+      "to": {
+        "node": "patch",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-patch-regression_test",
+      "from": {
+        "node": "patch",
+        "port": "output"
+      },
+      "to": {
+        "node": "regression_test",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-regression_test-verify",
+      "from": {
+        "node": "regression_test",
+        "port": "output"
+      },
+      "to": {
+        "node": "verify",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-verify-report",
+      "from": {
+        "node": "verify",
+        "port": "output"
+      },
+      "to": {
+        "node": "report",
+        "port": "text"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    }
+  ],
+  "loops": [],
+  "joins": [],
+  "bindings": [],
+  "meta": {
+    "author": "dsh-spinner",
+    "source": "human",
+    "contractTests": [],
+    "changelog": []
+  }
+}

@@ -1,0 +1,385 @@
+{
+  "formatVersion": 1,
+  "manifest": {
+    "id": "tpl.code-review",
+    "name": "代码评审",
+    "version": "0.1.0",
+    "layer": "coarse",
+    "description": "收集变更上下文 → 按正确性与可维护性逐项评审 → 分级汇总问题 → 输出带证据的评审报告；不直接修改代码。",
+    "tags": [
+      "starter",
+      "review",
+      "quality"
+    ]
+  },
+  "contract": {
+    "inputs": [
+      {
+        "name": "request",
+        "label": "任务请求",
+        "type": "string",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    ],
+    "outputs": [
+      {
+        "name": "deliverable",
+        "label": "交付结果",
+        "type": "string",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    ],
+    "acceptance": [
+      "每条问题都有位置与证据",
+      "按阻断/建议分级",
+      "结论明确给出可合并或需修改"
+    ],
+    "weaknesses": [
+      "只做静态阅读与推理评审，不运行真实测试",
+      "不了解业务领域时可能低估需求偏差"
+    ],
+    "forbid": [
+      "不得直接修改被评审代码",
+      "不得用主观印象代替代码证据",
+      "不得泄露代码中的凭据内容"
+    ],
+    "budget": {
+      "tokens": 80000,
+      "wallMs": 1800000,
+      "cost": 0
+    },
+    "failure": {
+      "on": [
+        "变更范围缺失",
+        "无法获取足够上下文"
+      ],
+      "fallback": "只输出缺少的上下文清单与已能确认的有限结论"
+    },
+    "contractTests": [
+      {
+        "id": "review-review-only",
+        "description": "评审流程不含 worktree 修改步骤",
+        "assert": {
+          "type": "node-exists",
+          "match": {
+            "isolation": "worktree"
+          },
+          "min": 0
+        }
+      },
+      {
+        "id": "review-summarize-reaches-report",
+        "description": "汇总结论可达输出",
+        "assert": {
+          "type": "path-exists",
+          "from": "summarize",
+          "to": "report"
+        }
+      },
+      {
+        "id": "review-start-collect",
+        "description": "请求接入上下文收集",
+        "assert": {
+          "type": "edge-exists",
+          "from": {
+            "node": "start",
+            "port": "request"
+          },
+          "to": {
+            "node": "collect_diff",
+            "port": "input"
+          }
+        }
+      }
+    ]
+  },
+  "graph": {
+    "mode": "dataflow",
+    "loopControllers": [],
+    "joins": [],
+    "state": []
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "label": "接收任务请求",
+      "kind": "atom",
+      "impl": "user_input",
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "outputMapping": {
+        "request": "request"
+      }
+    },
+    {
+      "id": "collect_diff",
+      "label": "收集变更上下文",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "汇总本次变更的文件范围、目标与相关上下文。",
+        "context": "所属模板：代码评审。",
+        "constraints": [
+          "列出变更文件与目的",
+          "标注缺失的上下文"
+        ],
+        "acceptance": [
+          "变更范围与目标清晰可核对"
+        ],
+        "prohibitions": [
+          "不要提前下结论"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "none",
+      "onError": "fail"
+    },
+    {
+      "id": "review",
+      "label": "逐项评审",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "从正确性、边界条件、安全与可维护性逐项评审变更。",
+        "context": "所属模板：代码评审。",
+        "constraints": [
+          "每个问题给出位置、现象与影响",
+          "区分阻断问题与可选建议"
+        ],
+        "acceptance": [
+          "问题清单带有证据与严重级别"
+        ],
+        "prohibitions": [
+          "不要只给笼统评价"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "none",
+      "onError": "fail"
+    },
+    {
+      "id": "summarize",
+      "label": "汇总评审结论",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "把评审发现整理成可操作的结论与修改建议。",
+        "context": "所属模板：代码评审。",
+        "constraints": [
+          "先阻断后建议排序",
+          "结论明确可合并或需修改"
+        ],
+        "acceptance": [
+          "建议能对应到具体位置与问题"
+        ],
+        "prohibitions": [
+          "不要遗漏阻断级问题"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "none",
+      "onError": "fail"
+    },
+    {
+      "id": "report",
+      "label": "输出交付结果",
+      "kind": "atom",
+      "impl": "output",
+      "isOutput": true,
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-start-collect_diff",
+      "from": {
+        "node": "start",
+        "port": "request"
+      },
+      "to": {
+        "node": "collect_diff",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-collect_diff-review",
+      "from": {
+        "node": "collect_diff",
+        "port": "output"
+      },
+      "to": {
+        "node": "review",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-review-summarize",
+      "from": {
+        "node": "review",
+        "port": "output"
+      },
+      "to": {
+        "node": "summarize",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-summarize-report",
+      "from": {
+        "node": "summarize",
+        "port": "output"
+      },
+      "to": {
+        "node": "report",
+        "port": "text"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    }
+  ],
+  "loops": [],
+  "joins": [],
+  "bindings": [],
+  "meta": {
+    "author": "dsh-spinner",
+    "source": "human",
+    "contractTests": [],
+    "changelog": []
+  }
+}

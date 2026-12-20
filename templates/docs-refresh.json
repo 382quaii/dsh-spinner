@@ -1,0 +1,450 @@
+{
+  "formatVersion": 1,
+  "manifest": {
+    "id": "tpl.docs-refresh",
+    "name": "文档刷新",
+    "version": "0.1.0",
+    "layer": "coarse",
+    "description": "盘点文档缺口 → 拟提纲 → 撰写 → 对照事实核查 → 输出可发布的文档更新；不夸大未验证的能力。",
+    "tags": [
+      "starter",
+      "docs",
+      "maintenance"
+    ]
+  },
+  "contract": {
+    "inputs": [
+      {
+        "name": "request",
+        "label": "任务请求",
+        "type": "string",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    ],
+    "outputs": [
+      {
+        "name": "deliverable",
+        "label": "交付结果",
+        "type": "string",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    ],
+    "acceptance": [
+      "每个改动点对应既有事实或代码证据",
+      "示例与实际接口一致",
+      "文档结构与受众清晰"
+    ],
+    "weaknesses": [
+      "不自动截图与排版渲染验证",
+      "多语言同步需要人工确认"
+    ],
+    "forbid": [
+      "不得编造未实现的功能或参数",
+      "不得删除未过时的兼容说明",
+      "不得改动产品代码"
+    ],
+    "budget": {
+      "tokens": 80000,
+      "wallMs": 1800000,
+      "cost": 0
+    },
+    "failure": {
+      "on": [
+        "事实来源缺失",
+        "示例与实际行为矛盾"
+      ],
+      "fallback": "列出待确认事实与暂缓发布的段落"
+    },
+    "contractTests": [
+      {
+        "id": "docs-factcheck-before-report",
+        "description": "事实核查可到达输出",
+        "assert": {
+          "type": "path-exists",
+          "from": "fact_check",
+          "to": "report"
+        }
+      },
+      {
+        "id": "docs-min-steps",
+        "description": "至少四个可编译子代理步骤",
+        "assert": {
+          "type": "node-exists",
+          "match": {
+            "impl": "subagent"
+          },
+          "min": 4
+        }
+      },
+      {
+        "id": "docs-start-outline",
+        "description": "请求接入提纲节点",
+        "assert": {
+          "type": "edge-exists",
+          "from": {
+            "node": "start",
+            "port": "request"
+          },
+          "to": {
+            "node": "gap_analysis",
+            "port": "input"
+          }
+        }
+      }
+    ]
+  },
+  "graph": {
+    "mode": "dataflow",
+    "loopControllers": [],
+    "joins": [],
+    "state": []
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "label": "接收任务请求",
+      "kind": "atom",
+      "impl": "user_input",
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "outputMapping": {
+        "request": "request"
+      }
+    },
+    {
+      "id": "gap_analysis",
+      "label": "盘点文档缺口",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "对比现有文档与目标主题，列出过时、缺失与冗余内容。",
+        "context": "所属模板：文档刷新。",
+        "constraints": [
+          "区分过时与缺失",
+          "标注每项缺口的影响"
+        ],
+        "acceptance": [
+          "缺口清单可逐条处理"
+        ],
+        "prohibitions": [
+          "不要凭空假设新功能"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "none",
+      "onError": "fail"
+    },
+    {
+      "id": "outline",
+      "label": "拟定文档提纲",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "为本次更新设计清晰的文档结构与受众说明。",
+        "context": "所属模板：文档刷新。",
+        "constraints": [
+          "每节对应一个明确读者问题",
+          "标注需要引用的证据来源"
+        ],
+        "acceptance": [
+          "提纲覆盖全部缺口"
+        ],
+        "prohibitions": [
+          "不要加入无证据的承诺"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "none",
+      "onError": "fail"
+    },
+    {
+      "id": "draft",
+      "label": "撰写文档",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "按提纲撰写更新后的文档正文与示例。",
+        "context": "所属模板：文档刷新。",
+        "constraints": [
+          "示例保持可复制可运行",
+          "保留原有有效说明"
+        ],
+        "acceptance": [
+          "正文完整且术语一致"
+        ],
+        "prohibitions": [
+          "不要编造接口或参数"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "none",
+      "onError": "fail"
+    },
+    {
+      "id": "fact_check",
+      "label": "事实核查",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "逐条核对文档中的事实、参数与示例与来源是否一致。",
+        "context": "所属模板：文档刷新。",
+        "constraints": [
+          "逐条标注核对结论",
+          "发现矛盾时明确指出"
+        ],
+        "acceptance": [
+          "所有改动点都有来源依据"
+        ],
+        "prohibitions": [
+          "不要放过未核实的断言"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "none",
+      "onError": "fail"
+    },
+    {
+      "id": "report",
+      "label": "输出交付结果",
+      "kind": "atom",
+      "impl": "output",
+      "isOutput": true,
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-start-gap_analysis",
+      "from": {
+        "node": "start",
+        "port": "request"
+      },
+      "to": {
+        "node": "gap_analysis",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-gap_analysis-outline",
+      "from": {
+        "node": "gap_analysis",
+        "port": "output"
+      },
+      "to": {
+        "node": "outline",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-outline-draft",
+      "from": {
+        "node": "outline",
+        "port": "output"
+      },
+      "to": {
+        "node": "draft",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-draft-fact_check",
+      "from": {
+        "node": "draft",
+        "port": "output"
+      },
+      "to": {
+        "node": "fact_check",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-fact_check-report",
+      "from": {
+        "node": "fact_check",
+        "port": "output"
+      },
+      "to": {
+        "node": "report",
+        "port": "text"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    }
+  ],
+  "loops": [],
+  "joins": [],
+  "bindings": [],
+  "meta": {
+    "author": "dsh-spinner",
+    "source": "human",
+    "contractTests": [],
+    "changelog": []
+  }
+}

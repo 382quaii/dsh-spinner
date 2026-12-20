@@ -22,7 +22,7 @@ export const name = "dsh-spinner";
 export const inject = ["tools"];
 export const PLUGIN_VERSION = PACKAGE_JSON.version;
 export const TOOL_NAMES = Object.freeze(["spinner_validate", "spinner_compile", "spinner_project"]);
-export const STARTER_TEMPLATES = Object.freeze(["feature-slice", "repair-review-merge", "research-brief"]);
+export const STARTER_TEMPLATES = Object.freeze(["feature-slice", "repair-review-merge", "research-brief", "bug-fix", "code-review", "docs-refresh", "api-design", "release-notes"]);
 export const PROJECT_FORMATS = Object.freeze(["form", "dag", "mermaid"]);
 
 function toolResult(value) {

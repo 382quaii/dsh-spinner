@@ -113,7 +113,7 @@ test("overview：插件元数据 / 八方言 / 三模板 / 五模式 / 能力地
     const o = api.overview();
     assert.equal(o.ok, true);
     assert.equal(o.plugin.name, "dsh-spinner");
-  assert.equal(o.plugin.version, "0.18.0");
+  assert.equal(o.plugin.version, "0.19.0");
     assert.deepEqual(o.plugin.tools, [...SPINNER_TOOL_NAMES]);
     assert.deepEqual(o.dialects.map((d) => d.id), [...BUILTIN_DIALECT_IDS]);
     assert.equal(o.dialects.length, 8);
@@ -122,8 +122,8 @@ test("overview：插件元数据 / 八方言 / 三模板 / 五模式 / 能力地
       assert.ok(Array.isArray(d.rules) && d.rules.length > 0);
       assert.ok(Array.isArray(d.outputContract) && d.outputContract.length > 0);
     }
-    assert.equal(o.templates.length, 3);
-    assert.deepEqual(o.templates.map((t) => t.id), ["feature-slice", "repair-review-merge", "research-brief"]);
+  assert.equal(o.templates.length, 8);
+  assert.deepEqual(o.templates.map((t) => t.id), ["feature-slice", "repair-review-merge", "research-brief", "bug-fix", "code-review", "docs-refresh", "api-design", "release-notes"]);
     for (const t of o.templates) {
       assert.equal(t.ok, true);
       assert.equal(t.validationOk, true);

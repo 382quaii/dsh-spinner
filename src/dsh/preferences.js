@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { BUILTIN_DIALECT_IDS } from "../../packages/forge-authoring/dialects/index.js";
 
-export const STARTER_TEMPLATE_IDS = Object.freeze(["feature-slice", "repair-review-merge", "research-brief"]);
+export const STARTER_TEMPLATE_IDS = Object.freeze(["feature-slice", "repair-review-merge", "research-brief", "bug-fix", "code-review", "docs-refresh", "api-design", "release-notes"]);
 export const UI_TABS = Object.freeze(["overview", "workbench", "preferences", "dialects", "templates", "org"]);
 export const PROJECTION_FORMATS = Object.freeze(["form", "dag", "mermaid"]);
 

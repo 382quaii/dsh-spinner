@@ -17,17 +17,22 @@ const read = (rel) => JSON.parse(fs.readFileSync(path.join(root, rel), "utf8"));
 const template = (name) => read(`templates/${name}.json`);
 const fixture = (name) => read(`fixtures/${name}.json`);
 const NOW = "2026-12-18T00:00:00.000Z";
-const TEMPLATES = ["feature-slice", "repair-review-merge", "research-brief"];
+const TEMPLATES = ["feature-slice", "repair-review-merge", "research-brief", "bug-fix", "code-review", "docs-refresh", "api-design", "release-notes"];
 const GOLDEN = {
   "feature-slice": "sha256:edbf853d46a7ac5d6acfce4c7b42a3fae9f17dd56589b64195ad09f81e544d73",
   "repair-review-merge": "sha256:5a965f27926efc55743a673a6269b5010d2f05f34b40481d6202390ec7d152b3",
   "research-brief": "sha256:4a99f1ef5d51cf170253273cd985cb7ce9af990003a168f78f0d022783602ca4"
+  ,"bug-fix": "sha256:3f0994edd94241e623d2dcd4abc1d07f02ecfcae727a4f405749361cf3d2abd4"
+  ,"code-review": "sha256:0e04c93c554d0f0fd19a7caed907bb5a82e012497d5f4fa614655dbd844c9442"
+  ,"docs-refresh": "sha256:0c0267e25411f1a40840c9787cd76c5e56e481c2b9f9ee7f9dd4cb8dae120acf"
+  ,"api-design": "sha256:8bd890a457feee9a9471965dba956a5e8719020a5fe6ad14c9d18933b33f8366"
+  ,"release-notes": "sha256:ad6e8c3a32e74fac6f5ed729778d14a22893a85ff21e8c99c489d6fa69ab73b7"
 };
 const gateCodes = (errors) => errors.map((e) => e.code);
 
 test("模板清单：只有三个可运行的 starter 模板，都是 coarse 层、非 reserved", () => {
   const files = fs.readdirSync(path.join(root, "templates")).filter((f) => f.endsWith(".json")).sort();
-  assert.deepEqual(files, ["feature-slice.json", "repair-review-merge.json", "research-brief.json"]);
+  assert.deepEqual(files, ["api-design.json", "bug-fix.json", "code-review.json", "docs-refresh.json", "feature-slice.json", "release-notes.json", "repair-review-merge.json", "research-brief.json"]);
   for (const name of TEMPLATES) {
     const ir = template(name);
     assert.equal(ir.manifest.layer, "coarse", name);
@@ -75,7 +80,7 @@ for (const name of TEMPLATES) {
 
 test("三个模板的契约哈希互不相同；都包含失败回退语义与硬边界", () => {
   const hashes = TEMPLATES.map((n) => contractHash(template(n)));
-  assert.equal(new Set(hashes).size, 3);
+  assert.equal(new Set(hashes).size, TEMPLATES.length);
   for (const name of TEMPLATES) {
     const ir = template(name);
     assert.ok(ir.contract.failure.on.length >= 1, name);

@@ -1098,3 +1098,13 @@ s.retryCount 本轮重试次数；不重试外部取消/预算耗尽/onError=def
 - B2：启用 autoRollback 时 requestRework 上限内自动回滚到最新 checkpoint（无 checkpoint 回初始快照），恢复 nodes/loops/iteration、保留 usage/预算/审计、currentPhase 回 rework.backTo、清等待中 approval/tally waiter，发 org/rollback，返回 rollback 信息；有 running 节点时跳过回滚（RUN_BUSY）。
 - drive/step：approval/tally 等待期间不再启动后续节点且不判完成；escalation 保持旧行为；所有新事件进 run.events，replay/checkpoint 带 org 审计；不改 IR/契约哈希。
 - 测试 test/p7.org-wiring.test.js 4 项全过（editor-review 签署→批准→完成；拒绝→自动返工→回滚→重跑→再签→完成；council 平票→闸门→人工裁决→完成 + 非平票 + 错误路径；normalize/classify + phased 阶段自动推进 + 默认关闭）；全套 339 项：338 通过 + 1 既有沙箱跳过。
+
+---
+
+## Sprint C · 批次 1（v0.19.0）：新增 5 个启动模板（累计 8 个）
+
+- 新增 templates/bug-fix.json（缺陷修复：复现→定位→worktree 修复→回归测试→验证）、code-review.json（代码评审：收集→逐项评审→汇总）、docs-refresh.json（文档刷新：缺口→提纲→撰写→事实核查）、api-design.json（接口设计：需求→草案→评审→定稿）、release-notes.json（发布说明：收集→分类→撰写→复核）。均为 coarse 层、非 reserved，含 intent / contract.contractTests(≥3) / acceptance / weaknesses / forbid / failure，纯线性 dataflow（user_input → subagent 步骤 → output）。
+- 已过 validateIR 0 错 0 警、validateTemplate 门禁、方言污染扫描、八方言 compileAll(strict) 与 token 预算；黄金契约哈希（见 test/p1.templates.test.js GOLDEN）。
+- STARTER_TEMPLATES（src/dsh/plugin.js）与 STARTER_TEMPLATE_IDS（src/dsh/preferences.js）扩为 8 个：feature-slice / repair-review-merge / research-brief / bug-fix / code-review / docs-refresh / api-design / release-notes；DSH 工具、P4 设置页工作台/模板页、画布模板下拉、/api/spinner/* 均可选到新模板。
+- 测试更新：p1.templates / p4.ui / dsh-plugin 模板清单断言；全套 349 项：348 通过 + 1 既有沙箱跳过 + 0 失败。
+- 未做：其余 12 个模板（下一批）；新模板暂未纳入 P1 三模板的契约哈希白名单（p1.contract 仅保留旧黄金值）。

@@ -1,0 +1,450 @@
+{
+  "formatVersion": 1,
+  "manifest": {
+    "id": "tpl.release-notes",
+    "name": "发布说明",
+    "version": "0.1.0",
+    "layer": "coarse",
+    "description": "收集本次变更 → 按类别分组 → 撰写面向用户的发布说明 → 对照变更记录复核 → 输出最终稿；不夸大未验证变更。",
+    "tags": [
+      "starter",
+      "release",
+      "notes"
+    ]
+  },
+  "contract": {
+    "inputs": [
+      {
+        "name": "request",
+        "label": "任务请求",
+        "type": "string",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    ],
+    "outputs": [
+      {
+        "name": "deliverable",
+        "label": "交付结果",
+        "type": "string",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    ],
+    "acceptance": [
+      "每条说明都能对应到一条变更记录",
+      "区分新增、修复、破坏性变更",
+      "不含未验证的承诺或内部敏感信息"
+    ],
+    "weaknesses": [
+      "无法自动判断变更对用户的真实影响",
+      "不包含构建与发布执行"
+    ],
+    "forbid": [
+      "不得编造未包含在变更记录里的功能",
+      "不得泄露凭据或内部地址",
+      "不得修改版本或发布配置"
+    ],
+    "budget": {
+      "tokens": 80000,
+      "wallMs": 1800000,
+      "cost": 0
+    },
+    "failure": {
+      "on": [
+        "变更记录缺失",
+        "复核发现不一致"
+      ],
+      "fallback": "输出缺口清单与待确认条目，不发布说明"
+    },
+    "contractTests": [
+      {
+        "id": "notes-review-report",
+        "description": "复核节点可达输出",
+        "assert": {
+          "type": "path-exists",
+          "from": "review_notes",
+          "to": "report"
+        }
+      },
+      {
+        "id": "notes-collect-categorize",
+        "description": "变更收集接入分类节点",
+        "assert": {
+          "type": "edge-exists",
+          "from": {
+            "node": "collect_changes",
+            "port": "output"
+          },
+          "to": {
+            "node": "categorize",
+            "port": "input"
+          }
+        }
+      },
+      {
+        "id": "notes-four-steps",
+        "description": "至少四个可编译子代理步骤",
+        "assert": {
+          "type": "node-exists",
+          "match": {
+            "impl": "subagent"
+          },
+          "min": 4
+        }
+      }
+    ]
+  },
+  "graph": {
+    "mode": "dataflow",
+    "loopControllers": [],
+    "joins": [],
+    "state": []
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "label": "接收任务请求",
+      "kind": "atom",
+      "impl": "user_input",
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "outputMapping": {
+        "request": "request"
+      }
+    },
+    {
+      "id": "collect_changes",
+      "label": "收集变更记录",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "汇总本次发布包含的变更条目与各自来源。",
+        "context": "所属模板：发布说明。",
+        "constraints": [
+          "保留每条变更的来源引用",
+          "标注不确定或缺失项"
+        ],
+        "acceptance": [
+          "变更清单完整可追溯"
+        ],
+        "prohibitions": [
+          "不要合并掉不同性质的变更"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "none",
+      "onError": "fail"
+    },
+    {
+      "id": "categorize",
+      "label": "分类变更",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "把变更按新增、修复、改进、破坏性变更分类并排优先级。",
+        "context": "所属模板：发布说明。",
+        "constraints": [
+          "破坏性变更必须单独标出",
+          "同一条目只归一类"
+        ],
+        "acceptance": [
+          "分类覆盖全部变更"
+        ],
+        "prohibitions": [
+          "不要把破坏性变更藏进修复"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "none",
+      "onError": "fail"
+    },
+    {
+      "id": "write_notes",
+      "label": "撰写发布说明",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "撰写面向用户的发布说明初稿，说明变化与升级注意事项。",
+        "context": "所属模板：发布说明。",
+        "constraints": [
+          "用用户能理解的语言",
+          "注明破坏性变更与迁移步骤"
+        ],
+        "acceptance": [
+          "每条说明可对应变更记录"
+        ],
+        "prohibitions": [
+          "不要编造未列出的功能"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "none",
+      "onError": "fail"
+    },
+    {
+      "id": "review_notes",
+      "label": "复核发布说明",
+      "kind": "atom",
+      "impl": "subagent",
+      "intent": {
+        "goal": "逐条对照变更记录复核发布说明的准确性与完整性。",
+        "context": "所属模板：发布说明。",
+        "constraints": [
+          "指出遗漏与夸大之处",
+          "核对升级注意事项"
+        ],
+        "acceptance": [
+          "说明与变更记录逐条一致"
+        ],
+        "prohibitions": [
+          "不要放行不一致的说明"
+        ]
+      },
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "input"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "output"
+          ]
+        }
+      },
+      "bounds": {
+        "timeoutMs": 60000,
+        "retries": 1
+      },
+      "isolation": "none",
+      "onError": "fail"
+    },
+    {
+      "id": "report",
+      "label": "输出交付结果",
+      "kind": "atom",
+      "impl": "output",
+      "isOutput": true,
+      "schema": {
+        "input": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-start-collect_changes",
+      "from": {
+        "node": "start",
+        "port": "request"
+      },
+      "to": {
+        "node": "collect_changes",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-collect_changes-categorize",
+      "from": {
+        "node": "collect_changes",
+        "port": "output"
+      },
+      "to": {
+        "node": "categorize",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-categorize-write_notes",
+      "from": {
+        "node": "categorize",
+        "port": "output"
+      },
+      "to": {
+        "node": "write_notes",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-write_notes-review_notes",
+      "from": {
+        "node": "write_notes",
+        "port": "output"
+      },
+      "to": {
+        "node": "review_notes",
+        "port": "input"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    },
+    {
+      "id": "e-review_notes-report",
+      "from": {
+        "node": "review_notes",
+        "port": "output"
+      },
+      "to": {
+        "node": "report",
+        "port": "text"
+      },
+      "kind": "data",
+      "data": {
+        "type": "string"
+      }
+    }
+  ],
+  "loops": [],
+  "joins": [],
+  "bindings": [],
+  "meta": {
+    "author": "dsh-spinner",
+    "source": "human",
+    "contractTests": [],
+    "changelog": []
+  }
+}
