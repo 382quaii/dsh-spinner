@@ -1405,6 +1405,11 @@
           for (var i = 0; i < list.length; i += 1) if (list[i].name === port) return { node: nodeId, port: port, dir: dir, x: n.x + list[i].x, y: n.y + list[i].y };
           return null;
         }
+        // 选中节点/边 = 深入查看详情：如果侧栏处于折叠态，自动展开（谁家折叠不在深入工程时展开？）。
+        function inspectSelection(next) {
+          if (next) setInspectorCollapsed(false);
+          setSelection(next);
+        }
         function anchorFromPin(nodeId, port, dir) {
           var p = pinAt(nodeId, port, dir);
           return p ? { node: p.node, port: p.port, dir: p.dir, x: p.x, y: p.y } : null;
@@ -1585,7 +1590,7 @@
           try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
           var cur = positionsRef.current[node.id] || { x: node.x, y: node.y };
           dragRef.current = { id: node.id, sx: ev.clientX, sy: ev.clientY, ox: cur.x, oy: cur.y, moved: false };
-          setSelection({ type: 'node', id: node.id });
+          inspectSelection({ type: 'node', id: node.id });
         }
         function nodeMove(ev, node) {
           var d = dragRef.current;
@@ -1640,7 +1645,7 @@
         function errorRow(e, warn) {
           var clickable = !!e.nodeId;
           var props = { key: (warn ? 'w-' : 'e-') + e.code + '-' + e.path, className: 'sp-cv-errline' + (warn ? ' warn' : ''), title: e.path || '' };
-          if (clickable) { props.type = 'button'; props.onClick = function () { setSelection({ type: 'node', id: e.nodeId }); }; }
+        if (clickable) { props.type = 'button'; props.onClick = function () { inspectSelection({ type: 'node', id: e.nodeId }); }; }
           return h(clickable ? 'button' : 'div', props,
             h('span', null, warn ? '△' : '⚠'),
             h('span', null, e.code + (e.nodeId ? ' · ' + e.nodeId : '') + (e.path ? ' [' + e.path + ']' : '') + '：' + e.message)
@@ -1894,7 +1899,7 @@
                 onPointerDown: function (ev) { ev.stopPropagation(); },
                 onPointerEnter: function () { setHover({ type: 'edge', id: edge.id }); },
                 onPointerLeave: function () { setHover(null); },
-                onClick: function (ev) { ev.stopPropagation(); setSelection({ type: 'edge', id: edge.id }); },
+              onClick: function (ev) { ev.stopPropagation(); inspectSelection({ type: 'edge', id: edge.id }); },
                 onDoubleClick: function (ev) { ev.stopPropagation(); if (editing) { ev.preventDefault(); addManualBend(ev, edge); } }
               }),
               h('path', {
@@ -1945,7 +1950,7 @@
             onPointerCancel: function (ev) { nodeUp(ev, node); },
             onPointerEnter: function () { setHover({ type: 'node', id: node.id }); },
             onPointerLeave: function () { setHover(null); },
-            onClick: function (ev) { ev.stopPropagation(); setSelection({ type: 'node', id: node.id }); }
+                onClick: function (ev) { ev.stopPropagation(); inspectSelection({ type: 'node', id: node.id }); }
           },
             h('title', null, node.id + ' · ' + node.label + (node.shapeLabel ? ' · ' + node.shapeLabel : '') + (node.intent && node.intent.goal ? '\n' + node.intent.goal : '')),
             h('path', { className: 'sp-cv-node-bg', d: node.shapePath || cvShapePath(node.shape, node.width, node.height) }),

@@ -1124,3 +1124,6 @@ s.retryCount 本轮重试次数；不重试外部取消/预算耗尽/onError=def
 - 画布挂载时给最近祖先 [data-conversation-scroll] 加 data-sp-surface；CSS 隐藏其下 [data-composer-seat]（保留含 [data-approval-key]/[data-plan-review-key] 的审批输入）与宽度手柄，卸载时恢复——画布铺满到底部（同 dsh-context 的做法）。
 - 顶栏新增「折叠侧栏」按钮；折叠后不渲染 aside.sp-cv-inspector、画布变为全宽，右缘出现竖排「‹ 详情」小标签点击恢复；仅 UI 状态，不持久化。
 - 实测：画布底部输入框/进度条消失；点折叠侧栏后右侧栏收起、画布扩展到 R4，右缘出现「‹ 详情」；P4/P5 18 项 UI 测试全过。
+
+### v0.20.2
+- 侧栏折叠后，点击任何节点/边（含 Inspector 诊断列表跳转）会自动展开详情侧栏（inspectSelection：有选中时 setInspectorCollapsed(false)）；折叠只是让画布专注，深入查看时自动回到详情。实测：折叠→点「需求澄清」→右侧自动展开并显示该节点详情。
