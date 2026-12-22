@@ -1093,6 +1093,8 @@
         '.sp-cv-del-btn{border:1px solid rgba(185,28,28,.35) !important;color:var(--dsw-alias-state-error-primary,#b91c1c) !important;background:rgba(185,28,28,.06) !important;}',
         '.sp-cv-side-tab{position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:4;writing-mode:vertical-rl;letter-spacing:2px;padding:10px 5px;border:1px solid var(--dsw-alias-border-l1,#e5e7eb);border-right:none;border-radius:10px 0 0 10px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-secondary,#475569);font-size:11px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.1);opacity:.85;}',
         '.sp-cv-side-tab:hover{opacity:1;color:var(--dsw-alias-label-primary,#111);}',
+        '.sp-cv-side-tab.is-open{opacity:.72;background:var(--dsw-alias-bg-layer-2,#f3f4f6);}',
+        '.sp-cv-inspector.has-side-tab{padding-right:34px;}',
         '[data-conversation-scroll][data-sp-surface] > [data-composer-seat]:not(:has([data-approval-key],[data-plan-review-key])),[data-conversation-scroll][data-sp-surface] ~ [data-width-handle]{display:none !important;}'
       ].join('\n');
 
@@ -1775,7 +1777,6 @@
           canvas ? h('span', { className: 'sp-small sp-mono', title: canvas.contractHash || '' }, fmtHash(canvas.contractHash)) : null,
           h('span', { className: 'sp-cv-spacer' }),
           note ? h('span', { className: 'sp-small' }, note) : null,
-          canvas && !inspectorCollapsed ? h('button', { type: 'button', className: 'sp-btn', title: '折叠右侧详情栏，画布获得更多空间', onClick: function () { setInspectorCollapsed(true); } }, '折叠侧栏') : null,
           h('button', { type: 'button', className: 'sp-btn' + (editing ? ' sp-cv-active' : ''), disabled: loading, title: '进入/退出连线编辑（只保存到草稿，不改模板文件）', onClick: toggleEditing }, editing ? '完成编辑' : '编辑连线'),
           editing ? h('button', { type: 'button', className: 'sp-btn', disabled: undoRef.current.length === 0 || editBusyRef.current, title: '撤销上一条连线修改', onClick: doUndo }, '撤销') : null,
           editing ? h('button', { type: 'button', className: 'sp-btn', disabled: redoRef.current.length === 0 || editBusyRef.current, title: '重做被撤销的连线修改', onClick: doRedo }, '重做') : null,
@@ -2083,8 +2084,8 @@
               zoomBox,
               miniMap
             ),
-            inspector && !inspectorCollapsed ? h('aside', { className: 'sp-cv-inspector' }, inspector) : null,
-            inspector && inspectorCollapsed ? h('button', { type: 'button', className: 'sp-cv-side-tab', title: '展开详情侧栏', onClick: function () { setInspectorCollapsed(false); } }, '‹ 详情') : null
+            inspector && !inspectorCollapsed ? h('aside', { className: 'sp-cv-inspector has-side-tab' }, inspector) : null,
+            inspector ? h('button', { type: 'button', className: 'sp-cv-side-tab' + (inspectorCollapsed ? '' : ' is-open'), title: inspectorCollapsed ? '展开详情侧栏' : '折叠详情侧栏', 'aria-expanded': !inspectorCollapsed, onClick: function () { setInspectorCollapsed(!inspectorCollapsed); } }, inspectorCollapsed ? '‹ 详情' : '收起 ›') : null
           )
         );
       }
