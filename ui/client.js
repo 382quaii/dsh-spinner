@@ -1090,7 +1090,10 @@
         '.sp-cv-pin-cand{fill:rgba(37,99,235,.12);stroke:var(--dsw-alias-brand-primary,#2563eb);stroke-width:1.2;stroke-dasharray:3 2;pointer-events:none;}',
         '.sp-cv-wire-preview{fill:none;stroke:var(--dsw-alias-brand-primary,#2563eb);stroke-width:2;stroke-dasharray:6 4;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;}',
         '.sp-cv-edit-hint{position:absolute;left:12px;top:12px;max-width:calc(100% - 230px);padding:5px 9px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1,#e5e7eb);background:var(--dsw-alias-bg-layer-1,#ffffff);box-shadow:0 2px 6px rgba(0,0,0,.08);font-size:11px;color:var(--dsw-alias-label-secondary,#475569);z-index:2;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-        '.sp-cv-del-btn{border:1px solid rgba(185,28,28,.35) !important;color:var(--dsw-alias-state-error-primary,#b91c1c) !important;background:rgba(185,28,28,.06) !important;}'
+        '.sp-cv-del-btn{border:1px solid rgba(185,28,28,.35) !important;color:var(--dsw-alias-state-error-primary,#b91c1c) !important;background:rgba(185,28,28,.06) !important;}',
+        '.sp-cv-side-tab{position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:4;writing-mode:vertical-rl;letter-spacing:2px;padding:10px 5px;border:1px solid var(--dsw-alias-border-l1,#e5e7eb);border-right:none;border-radius:10px 0 0 10px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-secondary,#475569);font-size:11px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.1);opacity:.85;}',
+        '.sp-cv-side-tab:hover{opacity:1;color:var(--dsw-alias-label-primary,#111);}',
+        '[data-conversation-scroll][data-sp-surface] > [data-composer-seat]:not(:has([data-approval-key],[data-plan-review-key])),[data-conversation-scroll][data-sp-surface] ~ [data-width-handle]{display:none !important;}'
       ].join('\n');
 
       function canvasTruncate(text, max) {
@@ -1124,6 +1127,9 @@
         var wireFilter = filterState[0], setWireFilter = filterState[1];
         var miniCollapsedState = useState(false);
         var miniCollapsed = miniCollapsedState[0], setMiniCollapsed = miniCollapsedState[1];
+        var inspectorCollapsedState = useState(false);
+        var inspectorCollapsed = inspectorCollapsedState[0], setInspectorCollapsed = inspectorCollapsedState[1];
+        var rootRef = useRef(null);
         var editingState = useState(false);
         var editing = editingState[0], setEditing = editingState[1];
         var draftMetaState = useState(null);
@@ -1764,6 +1770,7 @@
           canvas ? h('span', { className: 'sp-small sp-mono', title: canvas.contractHash || '' }, fmtHash(canvas.contractHash)) : null,
           h('span', { className: 'sp-cv-spacer' }),
           note ? h('span', { className: 'sp-small' }, note) : null,
+          canvas && !inspectorCollapsed ? h('button', { type: 'button', className: 'sp-btn', title: '折叠右侧详情栏，画布获得更多空间', onClick: function () { setInspectorCollapsed(true); } }, '折叠侧栏') : null,
           h('button', { type: 'button', className: 'sp-btn' + (editing ? ' sp-cv-active' : ''), disabled: loading, title: '进入/退出连线编辑（只保存到草稿，不改模板文件）', onClick: toggleEditing }, editing ? '完成编辑' : '编辑连线'),
           editing ? h('button', { type: 'button', className: 'sp-btn', disabled: undoRef.current.length === 0 || editBusyRef.current, title: '撤销上一条连线修改', onClick: doUndo }, '撤销') : null,
           editing ? h('button', { type: 'button', className: 'sp-btn', disabled: redoRef.current.length === 0 || editBusyRef.current, title: '重做被撤销的连线修改', onClick: doRedo }, '重做') : null,
@@ -2037,8 +2044,20 @@
           h('button', { type: 'button', className: 'sp-btn' + (!miniCollapsed ? ' sp-cv-active' : ''), title: '显示/隐藏右上角缩略图（避免挡住引脚）', onClick: function () { setMiniCollapsed(function (v) { return !v; }); } }, '全景'),
           h('button', { type: 'button', className: 'sp-btn', title: '清除保存的坐标并回到单轴自动分层', onClick: resetLayout }, '整理')
         ) : null;
+        useEffect(function () {
+          var el = rootRef.current;
+          if (!el || typeof el.closest !== 'function') return undefined;
+          var scroll = el.closest('[data-conversation-scroll]');
+          if (!scroll) return undefined;
+          var prev = scroll.getAttribute('data-sp-surface');
+          scroll.setAttribute('data-sp-surface', '');
+          return function () {
+            if (prev === null) scroll.removeAttribute('data-sp-surface');
+            else scroll.setAttribute('data-sp-surface', prev);
+          };
+        }, []);
 
-        return h('div', { className: 'sp-cv-root' },
+        return h('div', { className: 'sp-cv-root', ref: rootRef },
           style,
           header,
           h('div', { className: 'sp-cv-body' },
@@ -2059,7 +2078,8 @@
               zoomBox,
               miniMap
             ),
-            inspector ? h('aside', { className: 'sp-cv-inspector' }, inspector) : null
+            inspector && !inspectorCollapsed ? h('aside', { className: 'sp-cv-inspector' }, inspector) : null,
+            inspector && inspectorCollapsed ? h('button', { type: 'button', className: 'sp-cv-side-tab', title: '展开详情侧栏', onClick: function () { setInspectorCollapsed(false); } }, '‹ 详情') : null
           )
         );
       }

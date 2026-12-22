@@ -1117,3 +1117,10 @@ s.retryCount 本轮重试次数；不重试外部取消/预算耗尽/onError=def
 - 编译器 compile()：含块 IR 先扁平化再净化/渲染，契约哈希仍基于原始根 IR，八方言 contractHash 不变；runtime start()：含块 IR 展开为 execIr（createInitialState/buildLoopInfo/nodeMap/planWiring 都用扁平图），原 IR 不修改。
 - 新增内置组合块 packages/forge-authoring/builtin-blocks.js：block.review（2 原子：逐项检查→汇总评审结论；inject subject，export report/verdict）、block.test-fix（3 原子：分析失败→worktree 修复补回归测试→验证；inject failure，export patch/test_report）；withBuiltinBlocks(ir) 合并 definitions 的深拷贝、builtinBlockIds()；authoring 入口导出。用法：先 const ir = withBuiltinBlocks(userIr) 再 validate/compile/start。
 - 测试 test/p7.blocks.test.js 5 项全过（内置块、flatten、错误路径、八方言编译哈希不变、runtime 展开执行完成）；全套 354 项：353 通过 + 1 既有沙箱跳过；README/ docs/P7-blocks.md。
+
+---
+
+## v0.20.1：画布视图隐藏会话框 + 右侧详情栏可折叠
+- 画布挂载时给最近祖先 [data-conversation-scroll] 加 data-sp-surface；CSS 隐藏其下 [data-composer-seat]（保留含 [data-approval-key]/[data-plan-review-key] 的审批输入）与宽度手柄，卸载时恢复——画布铺满到底部（同 dsh-context 的做法）。
+- 顶栏新增「折叠侧栏」按钮；折叠后不渲染 aside.sp-cv-inspector、画布变为全宽，右缘出现竖排「‹ 详情」小标签点击恢复；仅 UI 状态，不持久化。
+- 实测：画布底部输入框/进度条消失；点折叠侧栏后右侧栏收起、画布扩展到 R4，右缘出现「‹ 详情」；P4/P5 18 项 UI 测试全过。
